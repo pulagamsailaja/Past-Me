@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import "./App.css";
+import {
+  createEmbedding,
+  findPastConnections,
+} from "./lib/memoryAI";
 
 type Memory = {
   id: string;
@@ -29,8 +33,6 @@ type MemoryGroup = {
   memories: Memory[];
 };
 
-const API_URL =
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const DRAFT_KEY = "past-me-journal-draft";
 
 function getDraftKey(userId: string) {
@@ -378,74 +380,110 @@ function App() {
     setEditorMode("view");
     setJournalMessage("");
   }
+  
+async function saveNewJournal(e: React.FormEvent) {
+  e.preventDefault();
 
-  async function saveNewJournal(e: React.FormEvent) {
-    e.preventDefault();
-    if (!session?.access_token) return;
+  if (!session?.access_token) return;
 
-    if (!journalContent.trim()) {
-      setJournalMessage("Write something before saving.");
-      return;
-    }
+  const contentToSave = journalContent.trim();
 
-    setJournalLoading(true);
-    setJournalMessage("");
+  if (!contentToSave) {
+    setJournalMessage("Write something before saving.");
+    return;
+  }
 
-    try {
-      const dateToSave = journalDate
-        ? new Date(`${journalDate}T12:00:00`).toISOString()
-        : new Date().toISOString();
+  setJournalLoading(true);
+  setJournalMessage("");
 
-      const response = await fetch(`${API_URL}/memories`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
+  try {
+    const dateToSave = journalDate
+      ? new Date(`${journalDate}T12:00:00`).toISOString()
+      : new Date().toISOString();
+
+    // Generate the embedding in the browser
+    const embedding = await createEmbedding(contentToSave);
+
+    // Save the journal directly to Supabase
+    const { data: createdMemory, error: insertError } =
+      await supabase
+        .from("memories")
+        .insert({
+          user_id: session.user.id,
           title: journalTitle.trim() || null,
-          content: journalContent.trim(),
+          content: contentToSave,
           memory_date: dateToSave,
-        }),
-      });
+          embedding,
+        })
+        .select("id, title, content, memory_date, created_at")
+        .single();
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Could not save journal.");
+    if (insertError) throw insertError;
 
-      localStorage.removeItem(getDraftKey(session.user.id));
-      setDraftReady(false);
-      const createdId = data.memory.id;
-      setNewMemoryId(createdId);
-      await fetchMemories(createdId);
-      setEditorMode("view");
-      setJournalTitle("");
-      setJournalContent("");
-      setJournalDate(getTodayInputDate());
-      setJournalMessage("Journal saved.");
+    // Preserve existing save behavior
+    localStorage.removeItem(getDraftKey(session.user.id));
+    setDraftReady(false);
 
-      if (Array.isArray(data.connections) && data.connections.length > 0) {
-        setConnectedMemories(data.connections);
+    const createdId = createdMemory.id;
+
+    setNewMemoryId(createdId);
+    await fetchMemories(createdId);
+
+    setEditorMode("view");
+    setJournalTitle("");
+    setJournalContent("");
+    setJournalDate(getTodayInputDate());
+    setJournalMessage("Journal saved.");
+
+    // Find past connections separately
+    try {
+      const connections = await findPastConnections(
+        session.user.id,
+        contentToSave,
+        dateToSave
+      );
+
+      if (connections.length > 0) {
+        setConnectedMemories(connections);
         setCurrentConnectionIndex(0);
         setShowPastMemory(false);
         setShowConnectionPopup(true);
+
         setConnectionJournalIds((current) => {
           const updated = new Set(current);
           updated.add(createdId);
           return updated;
         });
       }
-    } catch (error) {
-      setJournalMessage(error instanceof Error ? error.message : "Could not save journal.");
-    } finally {
-      setJournalLoading(false);
-    }
-  }
+    } catch (connectionError) {
+      console.error(
+        "Journal saved, but past connections could not be found:",
+        connectionError
+      );
 
+      setJournalMessage(
+        "Journal saved, but past connections couldn't be checked."
+      );
+    }
+  } catch (error) {
+    setJournalMessage(
+      error instanceof Error
+        ? error.message
+        : "Could not save journal."
+    );
+  } finally {
+    setJournalLoading(false);
+  }
+}
+
+  
   async function saveEditedJournal(e: React.FormEvent) {
     e.preventDefault();
     if (!session?.access_token || !selectedMemory) return;
 
-    if (!journalContent.trim()) {
+    const contentToSave = journalContent.trim();
+
+    if (!contentToSave) {
       setJournalMessage("Journal cannot be empty.");
       return;
     }
@@ -458,27 +496,41 @@ function App() {
         ? new Date(`${journalDate}T12:00:00`).toISOString()
         : selectedMemory.memory_date;
 
-      const response = await fetch(`${API_URL}/memories/${selectedMemory.id}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          title: journalTitle.trim() || null,
-          content: journalContent.trim(),
-          memory_date: dateToSave,
-        }),
-      });
+      const contentChanged =
+        contentToSave !== selectedMemory.content;
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Could not update journal.");
+      let embedding: number[] | undefined;
+
+      // Regenerate the embedding only if the content changed.
+      if (contentChanged) {
+        embedding = await createEmbedding(contentToSave);
+      }
+
+      // Update the journal directly in Supabase.
+      const updatePayload = {
+        title: journalTitle.trim() || null,
+        content: contentToSave,
+        memory_date: dateToSave,
+        ...(embedding ? { embedding } : {}),
+      };
+
+      const { error } = await supabase
+        .from("memories")
+        .update(updatePayload)
+        .eq("id", selectedMemory.id)
+        .eq("user_id", session.user.id);
+
+      if (error) throw error;
 
       await fetchMemories(selectedMemory.id);
       setEditorMode("view");
       setJournalMessage("Changes saved.");
     } catch (error) {
-      setJournalMessage(error instanceof Error ? error.message : "Could not update journal.");
+      setJournalMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not update journal."
+      );
     } finally {
       setJournalLoading(false);
     }
@@ -776,54 +828,177 @@ function App() {
           {timelineOpen && (
             <section className="memory-timeline-page" aria-label="Journaling Calendar">
               <p className="eyebrow">YOUR WRITING JOURNEY</p>
+
               <div className="timeline-heading">
                 <div>
                   <h1>Your Journaling Calendar</h1>
                   <p>A little check for every day you showed up to write. Every entry matters.</p>
                 </div>
-                <button className="secondary-button" onClick={() => startNewJournal()}>＋ New Journal</button>
+                <button
+                  className="secondary-button"
+                  onClick={() => startNewJournal()}
+                >
+                  ＋ New Journal
+                </button>
               </div>
 
-              <div className="writing-calendar">
-                <div className="calendar-header">
-                  <button type="button" className="calendar-arrow" onClick={() => changeCalendarMonth(-1)} aria-label="Previous month">‹</button>
-                  <h2>{new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(calendarMonth)}</h2>
-                  <button type="button" className="calendar-arrow" onClick={() => changeCalendarMonth(1)} disabled={atCurrentMonth} aria-label="Next month">›</button>
-                </div>
-                <div className="calendar-grid" role="group" aria-label="Journal writing days">
-                  {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-                    <div className="calendar-weekday" key={day}>{day}</div>
-                  ))}
-                  {Array.from({ length: calendarFirstWeekday }, (_, index) => (
-                    <div className="calendar-blank" key={`blank-${index}`} aria-hidden="true" />
-                  ))}
-                  {Array.from({ length: calendarDaysInMonth }, (_, index) => {
-                    const day = index + 1;
-                    const dateKey = `${calendarPrefix}${String(day).padStart(2, "0")}`;
-                    const entryCount = memoriesByWrittenDay.get(dateKey)?.length ?? 0;
-                    const isToday = dateKey === getTodayInputDate();
-                    return (
+              <div className="calendar-overview-grid">
+                <div className="calendar-main-column">
+                  <div className="writing-calendar">
+                    <div className="calendar-header">
                       <button
-                        key={dateKey}
                         type="button"
-                        className={`calendar-day${entryCount ? " has-entry" : ""}${calendarSelectedDay === dateKey ? " selected" : ""}${isToday ? " today" : ""}`}
-                        onClick={() => setCalendarSelectedDay(dateKey)}
-                        aria-pressed={calendarSelectedDay === dateKey}
-                        aria-label={`${new Intl.DateTimeFormat("en-US", { month: "long" }).format(calendarMonth)} ${day}, ${calendarYear}: ${entryCount} ${entryCount === 1 ? "journal" : "journals"} written`}
+                        className="calendar-arrow"
+                        onClick={() => changeCalendarMonth(-1)}
+                        aria-label="Previous month"
                       >
-                        <span>{day}</span>
-                        <span className="calendar-day-mark" aria-hidden="true">{entryCount ? "✓" : ""}</span>
+                        ‹
                       </button>
-                    );
-                  })}
-                </div>
-                <p className="calendar-legend"><span aria-hidden="true">✓</span> A journal dated this day</p>
-              </div>
 
-              <div className="calendar-stats">
-                <div className="calendar-stat"><span>Journal dates this month</span><strong>{calendarWrittenDays.length}</strong></div>
-                <div className="calendar-stat"><span>Total journal entries</span><strong>{memories.length}</strong></div>
-                <div className="calendar-stat"><span>Total journal dates</span><strong>{memoriesByWrittenDay.size}</strong></div>
+                      <h2>
+                        {new Intl.DateTimeFormat("en-US", {
+                          month: "long",
+                          year: "numeric",
+                        }).format(calendarMonth)}
+                      </h2>
+
+                      <button
+                        type="button"
+                        className="calendar-arrow"
+                        onClick={() => changeCalendarMonth(1)}
+                        disabled={atCurrentMonth}
+                        aria-label="Next month"
+                      >
+                        ›
+                      </button>
+                    </div>
+
+                    <div
+                      className="calendar-grid"
+                      role="group"
+                      aria-label="Journal writing days"
+                    >
+                      {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                        (day) => (
+                          <div className="calendar-weekday" key={day}>
+                            {day}
+                          </div>
+                        )
+                      )}
+
+                      {Array.from(
+                        { length: calendarFirstWeekday },
+                        (_, index) => (
+                          <div
+                            className="calendar-blank"
+                            key={`blank-${index}`}
+                            aria-hidden="true"
+                          />
+                        )
+                      )}
+
+                      {Array.from(
+                        { length: calendarDaysInMonth },
+                        (_, index) => {
+                          const day = index + 1;
+                          const dateKey = `${calendarPrefix}${String(day).padStart(2, "0")}`;
+                          const entryCount =
+                            memoriesByWrittenDay.get(dateKey)?.length ?? 0;
+                          const isToday = dateKey === getTodayInputDate();
+
+                          return (
+                            <button
+                              key={dateKey}
+                              type="button"
+                              className={`calendar-day${entryCount ? " has-entry" : ""}${calendarSelectedDay === dateKey ? " selected" : ""}${isToday ? " today" : ""}`}
+                              onClick={() => setCalendarSelectedDay(dateKey)}
+                              aria-pressed={calendarSelectedDay === dateKey}
+                              aria-label={`${new Intl.DateTimeFormat("en-US", {
+                                month: "long",
+                              }).format(calendarMonth)} ${day}, ${calendarYear}: ${entryCount} ${
+                                entryCount === 1 ? "journal" : "journals"
+                              } written`}
+                            >
+                              <span>{day}</span>
+                              <span
+                                className="calendar-day-mark"
+                                aria-hidden="true"
+                              >
+                                {entryCount ? "✓" : ""}
+                              </span>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+
+                    <p className="calendar-legend">
+                      <span aria-hidden="true">✓</span> A journal dated this day
+                    </p>
+                  </div>
+
+                  <div className="calendar-stats">
+                    <div className="calendar-stat">
+                      <span>Journal dates this month</span>
+                      <strong>{calendarWrittenDays.length}</strong>
+                    </div>
+                    <div className="calendar-stat">
+                      <span>Total journal entries</span>
+                      <strong>{memories.length}</strong>
+                    </div>
+                    <div className="calendar-stat">
+                      <span>Total journal dates</span>
+                      <strong>{memoriesByWrittenDay.size}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <aside
+                  className="calendar-history-panel"
+                  aria-label="Journal History"
+                >
+                  <div className="calendar-history-heading">
+                    <h2>Journal History</h2>
+                    <span>{memories.length} entries</span>
+                  </div>
+
+                  <div className="calendar-history-list">
+                    {memories.length === 0 ? (
+                      <p className="calendar-history-empty">
+                        Your journal history will appear here once you write
+                        your first entry.
+                      </p>
+                    ) : (
+                      groupMemoriesByMonth(memories).map((group) => (
+                        <div
+                          className="calendar-history-group"
+                          key={group.key}
+                        >
+                          <p className="calendar-history-month">
+                            {group.label}
+                          </p>
+
+                          {group.memories.map((memory) => (
+                            <button
+                              type="button"
+                              className="calendar-history-item"
+                              key={memory.id}
+                              onClick={() => openJournal(memory)}
+                            >
+                              <span className="calendar-history-item-copy">
+                                <strong>{getDisplayTitle(memory)}</strong>
+                                <small>
+                                  {formatShortDate(memory.memory_date)}
+                                </small>
+                              </span>
+                              <span aria-hidden="true">↗</span>
+                            </button>
+                          ))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </aside>
               </div>
 
               <section className="journal-insights" aria-label="Journal Insights">
@@ -831,56 +1006,106 @@ function App() {
                   <div>
                     <p className="eyebrow">A LOOK BACK</p>
                     <h2>Your Journal Insights</h2>
-                    <p>Every memory you chose to keep is part of your story.</p>
+                    <p>
+                      Every memory you chose to keep is part of your story.
+                    </p>
                   </div>
                 </div>
+
                 <div className="insights-highlights">
                   <div className="insights-highlight">
                     <span>Months with memories</span>
                     <strong>{journalInsights.monthsWithMemories}</strong>
                   </div>
+
                   <div className="insights-highlight">
                     <span>First journal date</span>
-                    <strong className="insights-first-date">{journalInsights.firstDay
-                      ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(`${journalInsights.firstDay}T12:00:00`))
-                      : "Not yet"}</strong>
+                    <strong className="insights-first-date">
+                      {journalInsights.firstDay
+                        ? new Intl.DateTimeFormat("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          }).format(
+                            new Date(`${journalInsights.firstDay}T12:00:00`)
+                          )
+                        : "Not yet"}
+                    </strong>
                   </div>
                 </div>
+
                 <div className="insights-chart">
                   <h3>Entries over the last six months</h3>
+
                   <div className="insights-bars">
                     {journalInsights.recentMonths.map((month) => (
                       <div className="insights-bar-column" key={month.key}>
-                        <span className="insights-bar-count">{month.entries}</span>
+                        <span className="insights-bar-count">
+                          {month.entries}
+                        </span>
+
                         <div className="insights-bar-track">
                           <div
                             className="insights-bar-fill"
-                            style={{ height: `${(month.entries / journalInsights.maxEntries) * 100}%` }}
+                            style={{
+                              height: `${
+                                (month.entries / journalInsights.maxEntries) *
+                                100
+                              }%`,
+                            }}
                             aria-label={`${month.entries} entries in ${month.label}`}
                           />
                         </div>
-                        <span className="insights-bar-label">{month.label}</span>
+
+                        <span className="insights-bar-label">
+                          {month.label}
+                        </span>
                       </div>
                     ))}
                   </div>
-                  <p className="insights-note">Based on journal dates. No streaks, no pressure.</p>
+
+                  <p className="insights-note">
+                    Based on journal dates. No streaks, no pressure.
+                  </p>
                 </div>
               </section>
 
               {calendarSelectedDay && (
-                <section className="calendar-day-details" aria-live="polite">
-                  <h3>{new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(new Date(`${calendarSelectedDay}T12:00:00`))}</h3>
+                <section
+                  className="calendar-day-details"
+                  aria-live="polite"
+                >
+                  <h3>
+                    {new Intl.DateTimeFormat("en-US", {
+                      dateStyle: "long",
+                    }).format(new Date(`${calendarSelectedDay}T12:00:00`))}
+                  </h3>
+
                   {calendarSelectedEntries.length ? (
                     <div className="calendar-entry-list">
                       {calendarSelectedEntries.map((memory) => (
-                        <button type="button" className="calendar-entry" key={memory.id} onClick={() => openJournal(memory)}>
-                          <span><strong>{getDisplayTitle(memory)}</strong><small>{memory.content.trim().slice(0, 110)}{memory.content.trim().length > 110 ? "…" : ""}</small></span>
+                        <button
+                          type="button"
+                          className="calendar-entry"
+                          key={memory.id}
+                          onClick={() => openJournal(memory)}
+                        >
+                          <span>
+                            <strong>{getDisplayTitle(memory)}</strong>
+                            <small>
+                              {memory.content.trim().slice(0, 110)}
+                              {memory.content.trim().length > 110 ? "…" : ""}
+                            </small>
+                          </span>
                           <span aria-hidden="true">↗</span>
                         </button>
                       ))}
                     </div>
                   ) : (
-                    <p>No journals are dated this day. That's okay — every day is different.</p>
+                    <p>
+                      No journals are dated this day. That's okay — every day
+                      is different.
+                    </p>
                   )}
                 </section>
               )}

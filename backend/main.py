@@ -1,5 +1,7 @@
+
 import os
 import re
+import logging
 from datetime import datetime
 
 from dotenv import load_dotenv
@@ -8,7 +10,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
 from supabase import create_client
-
 
 # ==========================================================
 # ENVIRONMENT
@@ -20,10 +21,9 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
 
 if not SUPABASE_URL or not SUPABASE_ANON_KEY:
-    raise RuntimeError(
-        "Missing Supabase environment variables"
-    )
+    raise RuntimeError("Missing Supabase environment variables")
 
+logger = logging.getLogger("past_me")
 
 # ==========================================================
 # SUPABASE
@@ -34,7 +34,6 @@ supabase = create_client(
     SUPABASE_ANON_KEY
 )
 
-
 # ==========================================================
 # EMBEDDING MODEL
 # ==========================================================
@@ -43,27 +42,29 @@ embedding_model = SentenceTransformer(
     "sentence-transformers/all-MiniLM-L6-v2"
 )
 
-
 # ==========================================================
 # FASTAPI
 # ==========================================================
 
-app = FastAPI(
-    title="Past Me API"
-)
+app = FastAPI(title="Past Me API")
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").rstrip("/")
+
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+if FRONTEND_URL:
+    allowed_origins.append(FRONTEND_URL)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
 # ==========================================================
 # REQUEST MODELS
 # ==========================================================
@@ -84,51 +85,43 @@ class MemoryUpdate(BaseModel):
 # SETTINGS
 # ==========================================================
 
-# Whole-journal matches can be slightly broader.
 WHOLE_JOURNAL_THRESHOLD = 0.35
-
-# Short segments can create accidental matches more easily,
-# so we make their threshold slightly stricter.
 SEGMENT_THRESHOLD = 0.38
-
 MAX_CONNECTIONS = 3
-
 MATCHES_PER_SEARCH = 8
-
 
 # ==========================================================
 # AUTH HELPER
 # ==========================================================
 
-def get_authenticated_user(
-    authorization: str | None
-):
-
-    if (
-        not authorization
-        or not authorization.startswith("Bearer ")
-    ):
+def get_authenticated_user(authorization: str | None):
+    if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=401,
             detail="Missing authentication token"
         )
 
-    access_token = authorization.replace(
-        "Bearer ",
-        "",
-        1
-    )
+    access_token = authorization.removeprefix("Bearer ").strip()
 
-    user_response = supabase.auth.get_user(
-        access_token
-    )
+    if not access_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authentication token"
+        )
 
-    user = user_response.user
+    try:
+        user_response = supabase.auth.get_user(access_token)
+        user = user_response.user
+    except Exception:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired authentication token"
+        ) from None
 
     if not user:
         raise HTTPException(
             status_code=401,
-            detail="Invalid authentication token"
+            detail="Invalid or expired authentication token"
         )
 
     user_supabase = create_client(
@@ -136,64 +129,38 @@ def get_authenticated_user(
         SUPABASE_ANON_KEY
     )
 
-    user_supabase.postgrest.auth(
-        access_token
-    )
+    user_supabase.postgrest.auth(access_token)
 
-    return (
-        user,
-        user_supabase,
-        access_token
-    )
+    return user, user_supabase, access_token
 
 
 # ==========================================================
 # GENERAL HELPERS
 # ==========================================================
 
-def clean_title(
-    title: str | None
-):
-
+def clean_title(title: str | None):
     if not title:
         return None
 
     cleaned = title.strip()
-
     return cleaned if cleaned else None
 
 
-def create_embedding(
-    text: str
-):
-
-    return embedding_model.encode(
-        text
-    ).tolist()
+def create_embedding(text: str):
+    return embedding_model.encode(text).tolist()
 
 
 # ==========================================================
 # MULTI-TOPIC SEGMENTATION
 # ==========================================================
 
-def create_search_segments(
-    content: str
-):
-
-    cleaned = re.sub(
-        r"\s+",
-        " ",
-        content
-    ).strip()
+def create_search_segments(content: str):
+    cleaned = re.sub(r"\s+", " ", content).strip()
 
     if not cleaned:
         return []
 
-    # Split on sentence-ending punctuation.
-    sentences = re.split(
-        r"(?<=[.!?])\s+",
-        cleaned
-    )
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
 
     sentences = [
         sentence.strip()
@@ -204,37 +171,24 @@ def create_search_segments(
     segments = []
 
     for sentence in sentences:
-
-        # Ignore tiny fragments such as "Yeah."
         if len(sentence.split()) >= 5:
             segments.append(sentence)
 
-    # Also make two-sentence groups.
-    #
-    # This helps when the meaning is spread across
-    # two nearby sentences.
+    # Also create two-sentence groups.
     if len(sentences) > 1:
-
-        for index in range(
-            len(sentences) - 1
-        ):
-
+        for index in range(len(sentences) - 1):
             combined = (
-                sentences[index]
-                + " "
-                + sentences[index + 1]
+                sentences[index] + " " + sentences[index + 1]
             ).strip()
 
             if len(combined.split()) >= 8:
                 segments.append(combined)
 
-    # Remove duplicate text while preserving order.
+    # Remove duplicates while preserving order.
     unique_segments = []
-
     seen = set()
 
     for segment in segments:
-
         normalized = segment.lower().strip()
 
         if normalized in seen:
@@ -243,8 +197,6 @@ def create_search_segments(
         seen.add(normalized)
         unique_segments.append(segment)
 
-    # Prevent a huge journal from causing dozens
-    # of embedding/database calls.
     return unique_segments[:8]
 
 
@@ -260,61 +212,35 @@ def search_past_memories(
     threshold: float,
     source_type: str
 ):
-
-    embedding = create_embedding(
-        text
-    )
+    embedding = create_embedding(text)
 
     result = user_supabase.rpc(
         "match_memories",
         {
             "query_embedding": embedding,
             "match_user_id": user_id,
-            "before_date":
-                before_date.isoformat(),
-            "match_count":
-                MATCHES_PER_SEARCH,
+            "before_date": before_date.isoformat(),
+            "match_count": MATCHES_PER_SEARCH,
         }
     ).execute()
 
     matches = result.data or []
-
     accepted = []
 
     for match in matches:
-
-        similarity = float(
-            match.get(
-                "similarity",
-                0
-            )
-        )
+        similarity = float(match.get("similarity", 0))
 
         if similarity < threshold:
             continue
 
         accepted.append({
-            "id":
-                match["id"],
-
-            "title":
-                match.get("title"),
-
-            "content":
-                match["content"],
-
-            "memory_date":
-                match["memory_date"],
-
-            "similarity":
-                similarity,
-
-            # Useful internally and for debugging.
-            "matched_from":
-                source_type,
-
-            "matched_text":
-                text,
+            "id": match["id"],
+            "title": match.get("title"),
+            "content": match["content"],
+            "memory_date": match["memory_date"],
+            "similarity": similarity,
+            "matched_from": source_type,
+            "matched_text": text,
         })
 
     return accepted
@@ -330,14 +256,9 @@ def find_past_connections(
     content: str,
     memory_date: datetime
 ):
-
     candidates = []
 
-
-    # ------------------------------------------------------
-    # 1. SEARCH THE ENTIRE JOURNAL
-    # ------------------------------------------------------
-
+    # 1. Search the entire journal.
     whole_matches = search_past_memories(
         user_supabase=user_supabase,
         user_id=user_id,
@@ -347,29 +268,12 @@ def find_past_connections(
         source_type="whole_journal",
     )
 
-    candidates.extend(
-        whole_matches
-    )
+    candidates.extend(whole_matches)
 
-
-    # ------------------------------------------------------
-    # 2. SEARCH INDIVIDUAL TOPICS / SEGMENTS
-    # ------------------------------------------------------
-
-    segments = create_search_segments(
-        content
-    )
-
-    print(
-        "\nSEARCH SEGMENTS:"
-    )
+    # 2. Search individual topics and segments.
+    segments = create_search_segments(content)
 
     for segment in segments:
-        print(
-            "-",
-            segment
-        )
-
         segment_matches = search_past_memories(
             user_supabase=user_supabase,
             user_id=user_id,
@@ -379,88 +283,33 @@ def find_past_connections(
             source_type="segment",
         )
 
-        candidates.extend(
-            segment_matches
-        )
+        candidates.extend(segment_matches)
 
-
-    # ------------------------------------------------------
-    # 3. DEDUPLICATE
-    #
-    # The same old memory might be discovered by:
-    #
-    # whole journal
-    # sentence 1
-    # sentence 2
-    #
-    # We only want to show it once.
-    # ------------------------------------------------------
-
+    # 3. Deduplicate connections.
     best_by_memory = {}
 
     for candidate in candidates:
-
         memory_id = candidate["id"]
-
-        existing = best_by_memory.get(
-            memory_id
-        )
+        existing = best_by_memory.get(memory_id)
 
         if (
             existing is None
-            or candidate["similarity"]
-            > existing["similarity"]
+            or candidate["similarity"] > existing["similarity"]
         ):
-            best_by_memory[
-                memory_id
-            ] = candidate
+            best_by_memory[memory_id] = candidate
 
+    unique_matches = list(best_by_memory.values())
 
-    unique_matches = list(
-        best_by_memory.values()
-    )
-
-
-    # ------------------------------------------------------
-    # 4. RANK STRONGEST FIRST
-    # ------------------------------------------------------
-
+    # 4. Rank strongest matches first.
     unique_matches.sort(
-        key=lambda item:
-            item["similarity"],
+        key=lambda item: item["similarity"],
         reverse=True
     )
 
+    # No journal content is printed to terminal logs.
 
-    # ------------------------------------------------------
-    # 5. DEBUG OUTPUT
-    # ------------------------------------------------------
-
-    print(
-        "\nFINAL CONNECTION CANDIDATES:"
-    )
-
-    for candidate in unique_matches:
-
-        print(
-            round(
-                candidate["similarity"],
-                3
-            ),
-            "|",
-            candidate["matched_from"],
-            "|",
-            candidate["content"][:80]
-        )
-
-
-    # ------------------------------------------------------
-    # 6. MAXIMUM THREE
-    # ------------------------------------------------------
-
-    return unique_matches[
-        :MAX_CONNECTIONS
-    ]
+    # 5. Return up to three connections.
+    return unique_matches[:MAX_CONNECTIONS]
 
 
 # ==========================================================
@@ -469,34 +318,26 @@ def find_past_connections(
 
 @app.get("/")
 def root():
-
     return {
         "app": "Past Me",
         "status": "running",
-        "principle":
-            "Past Me reminds. It never decides."
+        "principle": "Past Me reminds. It never decides."
     }
 
 
 @app.get("/health")
 def health():
-
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
 @app.get("/test-embedding")
 def test_embedding():
-
     text = (
         "I worked so hard to get my "
         "visa and study in the US."
     )
 
-    embedding = create_embedding(
-        text
-    )
+    embedding = create_embedding(text)
 
     return {
         "success": True,
@@ -512,91 +353,48 @@ def test_embedding():
 @app.post("/memories")
 def create_memory(
     memory: MemoryCreate,
-    authorization: str | None = Header(
-        default=None
-    )
+    authorization: str | None = Header(default=None)
 ):
-
     try:
-
-        (
-            user,
-            user_supabase,
-            _
-        ) = get_authenticated_user(
+        user, user_supabase, _ = get_authenticated_user(
             authorization
         )
 
         content = memory.content.strip()
 
         if not content:
-
             raise HTTPException(
                 status_code=400,
-                detail=
-                    "Journal cannot be empty"
+                detail="Journal cannot be empty"
             )
 
+        # Generate the journal embedding.
+        embedding = create_embedding(content)
 
-        # --------------------------------------------------
-        # CREATE EMBEDDING FOR THE STORED JOURNAL
-        # --------------------------------------------------
-
-        embedding = create_embedding(
-            content
-        )
-
-
-        # --------------------------------------------------
-        # SAVE JOURNAL
-        # --------------------------------------------------
-
+        # Save the journal under the authenticated user.
         insert_result = (
             user_supabase
             .table("memories")
             .insert({
-                "user_id":
-                    user.id,
-
-                "title":
-                    clean_title(
-                        memory.title
-                    ),
-
-                "content":
-                    content,
-
-                "memory_date":
-                    memory.memory_date
-                    .isoformat(),
-
-                "embedding":
-                    embedding,
+                "user_id": user.id,
+                "title": clean_title(memory.title),
+                "content": content,
+                "memory_date": memory.memory_date.isoformat(),
+                "embedding": embedding,
             })
             .execute()
         )
 
-
         if not insert_result.data:
-
             raise HTTPException(
                 status_code=500,
-                detail=
-                    "Journal was not saved"
+                detail="Journal was not saved"
             )
 
+        new_memory = insert_result.data[0]
 
-        new_memory = (
-            insert_result.data[0]
-        )
-
-
-        # --------------------------------------------------
-        # FIND MULTIPLE MEANINGFUL CONNECTIONS
-        # --------------------------------------------------
-
-        # A successfully stored journal must not be reported as unsaved
-        # if the optional AI connection search fails.
+        # AI matching is optional. A matching failure must
+        # not make a successfully saved journal appear unsaved.
         try:
             connections = find_past_connections(
                 user_supabase=user_supabase,
@@ -604,10 +402,11 @@ def create_memory(
                 content=content,
                 memory_date=memory.memory_date,
             )
-        except Exception as connection_error:
-            print("CONNECTION SEARCH ERROR:", connection_error)
+        except Exception:
+            logger.warning(
+                "Connection search failed after journal save"
+            )
             connections = []
-
 
         return {
             "success": True,
@@ -615,23 +414,16 @@ def create_memory(
             "connections": connections
         }
 
-
     except HTTPException:
         raise
 
-
-    except Exception as error:
-
-        print(
-            "CREATE MEMORY ERROR:",
-            error
-        )
+    except Exception:
+        logger.error("Journal creation failed")
 
         raise HTTPException(
             status_code=500,
-            detail=
-                "Could not save journal"
-        )
+            detail="Could not save journal"
+        ) from None
 
 
 # ==========================================================
@@ -642,173 +434,95 @@ def create_memory(
 def update_memory(
     memory_id: str,
     memory: MemoryUpdate,
-    authorization: str | None = Header(
-        default=None
-    )
+    authorization: str | None = Header(default=None)
 ):
-
     try:
-
-        (
-            user,
-            user_supabase,
-            _
-        ) = get_authenticated_user(
+        user, user_supabase, _ = get_authenticated_user(
             authorization
         )
 
         content = memory.content.strip()
 
         if not content:
-
             raise HTTPException(
                 status_code=400,
-                detail=
-                    "Journal cannot be empty"
+                detail="Journal cannot be empty"
             )
 
-
-        # --------------------------------------------------
-        # GET EXISTING JOURNAL
-        # --------------------------------------------------
-
+        # Fetch the journal using the authenticated user's
+        # RLS-protected database client.
         existing_result = (
             user_supabase
             .table("memories")
             .select(
-                "id, user_id, title, "
-                "content, memory_date"
+                "id, user_id, title, content, memory_date"
             )
-            .eq(
-                "id",
-                memory_id
-            )
-            .single()
+            .eq("id", memory_id)
+            .maybe_single()
             .execute()
         )
 
-        existing_memory = (
-            existing_result.data
-        )
-
+        existing_memory = existing_result.data
 
         if not existing_memory:
-
             raise HTTPException(
                 status_code=404,
-                detail=
-                    "Journal not found"
+                detail="Journal not found"
             )
 
-
-        if (
-            str(
-                existing_memory[
-                    "user_id"
-                ]
-            )
-            != str(user.id)
-        ):
-
+        if str(existing_memory["user_id"]) != str(user.id):
             raise HTTPException(
                 status_code=403,
-                detail=
-                    "You cannot edit this journal"
+                detail="You cannot edit this journal"
             )
-
-
-        # --------------------------------------------------
-        # PREPARE UPDATE
-        # --------------------------------------------------
 
         update_data = {
-            "title":
-                clean_title(
-                    memory.title
-                ),
-
-            "content":
-                content,
-
-            "memory_date":
-                memory.memory_date
-                .isoformat(),
+            "title": clean_title(memory.title),
+            "content": content,
+            "memory_date": memory.memory_date.isoformat(),
         }
 
-
-        # --------------------------------------------------
-        # REGENERATE VECTOR ONLY WHEN TEXT CHANGES
-        # --------------------------------------------------
-
+        # Regenerate the embedding only if text changed.
         content_changed = (
-            existing_memory[
-                "content"
-            ].strip()
-            != content
+            existing_memory["content"].strip() != content
         )
 
-
         if content_changed:
-
-            update_data[
-                "embedding"
-            ] = create_embedding(
-                content
-            )
-
-
-        # --------------------------------------------------
-        # UPDATE DATABASE
-        # --------------------------------------------------
+            update_data["embedding"] = create_embedding(content)
 
         update_result = (
             user_supabase
             .table("memories")
-            .update(
-                update_data
-            )
-            .eq(
-                "id",
-                memory_id
-            )
+            .update(update_data)
+            .eq("id", memory_id)
+            .eq("user_id", user.id)
             .execute()
         )
 
-
         if not update_result.data:
-
             raise HTTPException(
-                status_code=500,
-                detail=
-                    "Journal was not updated"
+                status_code=404,
+                detail="Journal not found"
             )
-
 
         return {
             "success": True,
-            "memory":
-                update_result.data[0]
+            "memory": update_result.data[0]
         }
-
 
     except HTTPException:
         raise
 
-
-    except Exception as error:
-
-        print(
-            "UPDATE MEMORY ERROR:",
-            error
-        )
+    except Exception:
+        logger.error("Journal update failed")
 
         raise HTTPException(
             status_code=500,
-            detail=
-                "Could not update journal"
-        )
+            detail="Could not update journal"
+        ) from None
 
-    # ==========================================================
+
+# ==========================================================
 # BACKFILL MISSING EMBEDDINGS
 # ==========================================================
 
@@ -816,14 +530,8 @@ def update_memory(
 def backfill_embeddings(
     authorization: str | None = Header(default=None)
 ):
-
     try:
-
-        (
-            user,
-            user_supabase,
-            _
-        ) = get_authenticated_user(
+        user, user_supabase, _ = get_authenticated_user(
             authorization
         )
 
@@ -837,30 +545,22 @@ def backfill_embeddings(
         )
 
         memories = result.data or []
-
         updated_count = 0
 
         for memory in memories:
-
             content = memory["content"].strip()
 
             if not content:
                 continue
 
-            embedding = create_embedding(
-                content
-            )
+            embedding = create_embedding(content)
 
             (
                 user_supabase
                 .table("memories")
-                .update({
-                    "embedding": embedding
-                })
-                .eq(
-                    "id",
-                    memory["id"]
-                )
+                .update({"embedding": embedding})
+                .eq("id", memory["id"])
+                .eq("user_id", user.id)
                 .execute()
             )
 
@@ -874,14 +574,10 @@ def backfill_embeddings(
     except HTTPException:
         raise
 
-    except Exception as error:
-
-        print(
-            "BACKFILL ERROR:",
-            error
-        )
+    except Exception:
+        logger.error("Embedding backfill failed")
 
         raise HTTPException(
             status_code=500,
             detail="Could not backfill embeddings"
-        )
+        ) from None
