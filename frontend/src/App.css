@@ -580,7 +580,7 @@ input,textarea{color:inherit}
 .calendar-stat{display:flex;flex-direction:column;gap:8px;padding:17px;border:1px solid #e5d9cb;border-radius:14px;background:#f2e9de}
 .calendar-stat span{color:#857363;font-size:11px;line-height:1.45}
 .calendar-stat strong{color:#46382d;font:500 30px Georgia,"Times New Roman",serif}
-.calendar-day-details{margin-top:26px;padding:23px;border:1px solid #e4d8c9;border-radius:16px;background:#fffaf4}
+.calendar-day-details{margin-top:16px;padding:23px;border:1px solid #e4d8c9;border-radius:16px;background:#fffaf4}
 .calendar-day-details h3{margin:0 0 14px;color:#4b3d31;font:500 22px Georgia,"Times New Roman",serif}
 .calendar-day-details p{color:#8b7c6e;font-size:13px;line-height:1.6}
 .calendar-entry-list{display:grid;gap:9px}
