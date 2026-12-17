@@ -937,6 +937,46 @@ async function saveNewJournal(e: React.FormEvent) {
                     </p>
                   </div>
 
+                  {calendarSelectedDay && (
+                    <section
+                      className="calendar-day-details"
+                      aria-live="polite"
+                    >
+                      <h3>
+                        {new Intl.DateTimeFormat("en-US", {
+                          dateStyle: "long",
+                        }).format(new Date(`${calendarSelectedDay}T12:00:00`))}
+                      </h3>
+
+                      {calendarSelectedEntries.length ? (
+                        <div className="calendar-entry-list">
+                          {calendarSelectedEntries.map((memory) => (
+                            <button
+                              type="button"
+                              className="calendar-entry"
+                              key={memory.id}
+                              onClick={() => openJournal(memory)}
+                            >
+                              <span>
+                                <strong>{getDisplayTitle(memory)}</strong>
+                                <small>
+                                  {memory.content.trim().slice(0, 110)}
+                                  {memory.content.trim().length > 110 ? "…" : ""}
+                                </small>
+                              </span>
+                              <span aria-hidden="true">↗</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <p>
+                          No journals are dated this day. That's okay — every day
+                          is different.
+                        </p>
+                      )}
+                    </section>
+                  )}
+
                   <div className="calendar-stats">
                     <div className="calendar-stat">
                       <span>Journal dates this month</span>
@@ -1070,45 +1110,6 @@ async function saveNewJournal(e: React.FormEvent) {
                 </div>
               </section>
 
-              {calendarSelectedDay && (
-                <section
-                  className="calendar-day-details"
-                  aria-live="polite"
-                >
-                  <h3>
-                    {new Intl.DateTimeFormat("en-US", {
-                      dateStyle: "long",
-                    }).format(new Date(`${calendarSelectedDay}T12:00:00`))}
-                  </h3>
-
-                  {calendarSelectedEntries.length ? (
-                    <div className="calendar-entry-list">
-                      {calendarSelectedEntries.map((memory) => (
-                        <button
-                          type="button"
-                          className="calendar-entry"
-                          key={memory.id}
-                          onClick={() => openJournal(memory)}
-                        >
-                          <span>
-                            <strong>{getDisplayTitle(memory)}</strong>
-                            <small>
-                              {memory.content.trim().slice(0, 110)}
-                              {memory.content.trim().length > 110 ? "…" : ""}
-                            </small>
-                          </span>
-                          <span aria-hidden="true">↗</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p>
-                      No journals are dated this day. That's okay — every day
-                      is different.
-                    </p>
-                  )}
-                </section>
-              )}
             </section>
           )}
 
