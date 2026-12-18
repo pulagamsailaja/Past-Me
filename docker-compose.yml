@@ -1,0 +1,14 @@
+# Run the Past Me API:  docker compose up --build
+# Needs backend/.env (copy backend/.env.example and fill it in).
+name: past-me
+
+services:
+  backend:
+    build:
+      context: ./backend
+    image: past-me-backend:local
+    env_file:
+      - ./backend/.env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

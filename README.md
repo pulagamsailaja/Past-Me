@@ -249,6 +249,8 @@ Supabase Row Level Security helps ensure users can access only their own journal
 - Python
 - FastAPI
 - Uvicorn
+- Docker (multi-stage image, non-root user)
+- pytest
 
 ## Database & Authentication
 
@@ -273,32 +275,29 @@ Supabase Row Level Security helps ensure users can access only their own journal
                          USER
                            │
                            ▼
-                 ┌──────────────────┐
-                 │  React Frontend  │
-                 │ TypeScript/Vite  │
-                 └────────┬─────────┘
-                          │
-             ┌────────────┴─────────────┐
-             │                          │
-             ▼                          ▼
-     ┌───────────────┐          ┌───────────────┐
-     │ FastAPI API   │          │ Supabase Auth │
-     │    Python     │          └───────────────┘
-     └───────┬───────┘
-             │
-             ▼
-     ┌───────────────────┐
-     │ Semantic Embedding│
-     │     Generation    │
-     └─────────┬─────────┘
-               │
-               ▼
-     ┌───────────────────┐
-     │     Supabase      │
-     │    PostgreSQL     │
-     │     pgvector      │
-     └───────────────────┘
+              ┌────────────────────────┐
+              │     React Frontend     │
+              │    TypeScript / Vite   │
+              │  MiniLM embeddings run │
+              │    in the browser      │
+              └───────────┬────────────┘
+                          │  signed-in user's JWT
+                          ▼
+              ┌────────────────────────┐
+              │        Supabase        │
+              │  Auth + PostgreSQL +   │
+              │  pgvector, protected   │
+              │  by Row Level Security │
+              └───────────▲────────────┘
+                          │  same JWT, so RLS still applies
+              ┌───────────┴────────────┐
+              │   FastAPI (Docker)     │
+              │  future "summarize my  │
+              │      week" API         │
+              └────────────────────────┘
 ```
+
+The frontend talks to Supabase directly. Row Level Security makes sure each user can only reach their own journals (see `supabase/tests/rls_memories_test.sql`). The FastAPI backend is optional today: it verifies Supabase tokens and will become the "summarize my week" API.
 
 ---
 
@@ -308,8 +307,16 @@ Supabase Row Level Security helps ensure users can access only their own journal
 Past-Me/
 │
 ├── backend/
-│   ├── main.py
-│   ├── requirements.txt
+│   ├── app/
+│   │   ├── main.py          # FastAPI app: /health, /me
+│   │   ├── auth.py          # Supabase JWT verification
+│   │   ├── config.py        # Settings from environment variables
+│   │   └── embeddings.py    # MiniLM model, loaded once
+│   ├── tests/               # pytest
+│   ├── Dockerfile
+│   ├── requirements.txt     # pinned runtime dependencies
+│   ├── requirements-dev.txt # test dependencies
+│   ├── .env.example         # variable names only
 │   └── .env                 # Local only - not committed
 │
 ├── frontend/
@@ -317,14 +324,16 @@ Past-Me/
 │   │   ├── App.tsx
 │   │   ├── App.css
 │   │   └── lib/
+│   │       ├── memoryAI.ts  # in-browser embeddings + matching
 │   │       └── supabase.ts
-│   │
 │   ├── package.json
-│   ├── vite.config.ts
 │   └── .env                 # Local only - not committed
 │
-├── .gitignore
+├── supabase/
+│   ├── migrations/          # versioned database schema
+│   └── tests/               # RLS isolation test
 │
+├── docker-compose.yml
 └── README.md
 ```
 
@@ -332,9 +341,7 @@ Past-Me/
 
 # 💻 Running Past Me Locally
 
-Past Me currently runs as a local development application.
-
-You need to run both the **FastAPI backend** and the **React frontend**.
+The app itself only needs the **React frontend** and a Supabase project. The **FastAPI backend** is optional for now (it will power "summarize my week").
 
 ---
 
@@ -347,133 +354,88 @@ cd Past-Me
 
 ---
 
-# 2. Backend Setup
+# 2. Frontend
 
-Open a terminal and move into the backend:
-
-```bash
-cd backend
-```
-
-Create a Python virtual environment:
-
-```bash
-python -m venv venv
-```
-
-### Windows PowerShell
-
-Activate it using:
-
-```powershell
-.\venv\Scripts\Activate.ps1
-```
-
-Install the dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-# 3. Backend Environment Variables
-
-Create a file named:
-
-```text
-backend/.env
-```
-
-Add:
-
-```env
-SUPABASE_URL=your_supabase_project_url
-SUPABASE_ANON_KEY=your_supabase_publishable_key
-```
-
-Use credentials from your own Supabase project.
-
-**Never commit `.env` files or private credentials to GitHub.**
-
----
-
-# 4. Start the Backend
-
-From the `backend` directory:
-
-```bash
-uvicorn main:app --reload
-```
-
-The backend should start at:
-
-```text
-http://127.0.0.1:8000
-```
-
-FastAPI API documentation is available locally at:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-Keep this terminal running.
-
----
-
-# 5. Frontend Setup
-
-Open a **second terminal**.
-
-From the Past-Me project directory:
-
-```bash
-cd frontend
-```
-
-Install frontend dependencies:
-
-```bash
-npm install
-```
-
----
-
-# 6. Frontend Environment Variables
-
-Create:
-
-```text
-frontend/.env
-```
-
-Configure the Supabase variables expected by the frontend:
+Create `frontend/.env`:
 
 ```env
 VITE_SUPABASE_URL=your_supabase_project_url
 VITE_SUPABASE_ANON_KEY=your_supabase_publishable_key
 ```
 
----
-
-# 7. Start the Frontend
-
-Run:
+Then:
 
 ```bash
+cd frontend
+npm install
 npm run dev
 ```
 
-Vite will display a local URL, normally:
+Open the URL Vite prints, normally `http://localhost:5173`.
 
-```text
-http://localhost:5173
+The first time you save or search a journal, the browser downloads the MiniLM model, so expect a short pause once.
+
+---
+
+# 3. Backend: Run with Docker
+
+Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
+Create your environment file from the template and fill in your Supabase URL and anon key:
+
+```bash
+cp backend/.env.example backend/.env
 ```
 
-Open that URL in your browser.
+(On Windows PowerShell: `Copy-Item backend\.env.example backend\.env`)
 
-Past Me should now be running locally.
+From the project root:
+
+```bash
+docker compose up --build
+```
+
+The first build downloads CPU-only PyTorch and the MiniLM model into the image, so it takes a few minutes. Later starts are fast and need no network for the model.
+
+Check it:
+
+```bash
+curl http://localhost:8000/health
+# {"status":"ok","model_loaded":true}
+```
+
+- API docs: `http://localhost:8000/docs`
+- `GET /me` needs a Supabase access token (`Authorization: Bearer <token>`) and returns the user id read from that token. Without a valid token it returns `401`.
+
+Stop it with `Ctrl+C`, or `docker compose down`.
+
+**Never commit `.env` files or private credentials to GitHub.** `.env` is gitignored and excluded from the Docker image by `.dockerignore`.
+
+---
+
+# 4. Backend Without Docker (optional)
+
+```bash
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1        # Windows PowerShell
+# source venv/bin/activate         # macOS / Linux
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn app.main:app --reload
+```
+
+---
+
+# 5. Tests
+
+Backend (no Supabase connection or model needed):
+
+```bash
+cd backend
+pytest
+```
+
+Database isolation: paste `supabase/tests/rls_memories_test.sql` into the Supabase SQL Editor and run it. The expected result is an error message reading `RLS TEST RESULT: ALL 7 CHECKS PASSED`; raising it rolls back all test data.
 
 ---
 
@@ -481,8 +443,8 @@ Past Me should now be running locally.
 
 For a live demonstration:
 
-1. Start the backend.
-2. Start the frontend.
+1. Start the frontend.
+2. (Optional) Start the backend with `docker compose up`.
 3. Open Past Me.
 4. Log in.
 5. Show existing journal history.
