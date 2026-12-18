@@ -1,5 +1,7 @@
-fastapi
-uvicorn
-python-dotenv
-supabase
-sentence-transformers
+# Runtime dependencies, pinned so every install and every Docker build gets the same versions.
+# torch is installed separately: the Dockerfile uses the CPU-only wheel (much smaller than the CUDA one).
+fastapi==0.168.3
+uvicorn==0.58.0
+python-dotenv==1.2.4
+supabase==2.34.3
+sentence-transformers==6.3.0

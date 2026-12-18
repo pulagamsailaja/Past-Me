@@ -1,0 +1,45 @@
+"""Past Me API: the future "summarize my week" service.
+
+Past Me reminds. It never decides.
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.auth import CurrentUser, get_current_user
+from app.config import get_settings
+from app.embeddings import get_model, is_model_loaded
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()  # raises now, not on the first request, if .env is incomplete
+    if settings.load_model_on_startup:
+        await run_in_threadpool(get_model)
+    yield
+
+
+app = FastAPI(title="Past Me API", version="0.2.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().allowed_origins,
+    allow_credentials=False,  # auth is a bearer header, not cookies
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+@app.get("/health", tags=["ops"])
+def health() -> dict:
+    """Liveness check for Docker and uptime monitors. No auth, no database call."""
+    return {"status": "ok", "model_loaded": is_model_loaded()}
+
+
+@app.get("/me", tags=["auth"])
+def me(user: CurrentUser = Depends(get_current_user)) -> dict:
+    """Smallest protected route: proves the token was verified and shows whose it is."""
+    return {"user_id": user.id}

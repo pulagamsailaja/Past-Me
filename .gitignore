@@ -10,6 +10,7 @@ frontend/dist/
 # Python
 backend/venv/
 backend/__pycache__/
+.pytest_cache/
 *.pyc
 
 # VS Code
