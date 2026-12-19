@@ -4,14 +4,18 @@ Past Me reminds. It never decides.
 """
 
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import CurrentUser, get_current_user
 from app.config import get_settings
-from app.embeddings import get_model, is_model_loaded
+from app.embeddings import embed, get_model, is_model_loaded
+from app.memories import MemoryStore, get_memory_store, week_bounds
+from app.schemas import WeekSummary
+from app.summary import summarize_week
 
 
 @asynccontextmanager
@@ -22,7 +26,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Past Me API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Past Me API", version="0.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,3 +47,20 @@ def health() -> dict:
 def me(user: CurrentUser = Depends(get_current_user)) -> dict:
     """Smallest protected route: proves the token was verified and shows whose it is."""
     return {"user_id": user.id}
+
+
+@app.get("/summary/week", tags=["summary"], response_model=WeekSummary)
+def summary_week(
+    start: date | None = Query(
+        default=None,
+        description="First day of the week (YYYY-MM-DD, UTC). Defaults to the last 7 days, including today.",
+    ),
+    user: CurrentUser = Depends(get_current_user),
+    store: MemoryStore = Depends(get_memory_store),
+) -> WeekSummary:
+    """Counts, themes and quotes from the caller's own week. No advice, no generated text."""
+    if start is None:
+        start = datetime.now(timezone.utc).date() - timedelta(days=6)
+    week_start, week_end_exclusive = week_bounds(start)
+    entries = store.entries_between(user.id, week_start, week_end_exclusive)
+    return summarize_week(user_id=user.id, start=week_start, entries=entries, store=store, embed=embed)
