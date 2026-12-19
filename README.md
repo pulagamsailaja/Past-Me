@@ -1,5 +1,7 @@
 # ✦ Past Me
 
+[![Backend tests](https://github.com/pulagamsailaja/Past-Me/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/pulagamsailaja/Past-Me/actions/workflows/backend-tests.yml)
+
 > **Past Me reminds. It never decides.**
 
 **Past Me** is a reflective journaling application that creates meaningful connections between your present thoughts and your past memories.
@@ -308,10 +310,13 @@ Past-Me/
 │
 ├── backend/
 │   ├── app/
-│   │   ├── main.py          # FastAPI app: /health, /me
+│   │   ├── main.py          # FastAPI app: /health, /me, /summary/week
 │   │   ├── auth.py          # Supabase JWT verification
 │   │   ├── config.py        # Settings from environment variables
-│   │   └── embeddings.py    # MiniLM model, loaded once
+│   │   ├── embeddings.py    # MiniLM model, loaded once
+│   │   ├── memories.py      # Supabase queries, run as the signed-in user
+│   │   ├── summary.py       # Themes, quotes, "you wrote about this before"
+│   │   └── schemas.py       # Typed response models
 │   ├── tests/               # pytest
 │   ├── Dockerfile
 │   ├── requirements.txt     # pinned runtime dependencies
@@ -333,6 +338,7 @@ Past-Me/
 │   ├── migrations/          # versioned database schema
 │   └── tests/               # RLS isolation test
 │
+├── .github/workflows/      # CI: backend tests on every push and PR
 ├── docker-compose.yml
 └── README.md
 ```
@@ -406,6 +412,7 @@ curl http://localhost:8000/health
 
 - API docs: `http://localhost:8000/docs`
 - `GET /me` needs a Supabase access token (`Authorization: Bearer <token>`) and returns the user id read from that token. Without a valid token it returns `401`.
+- `GET /summary/week` returns the week's summary (see **Summarize My Week API** below).
 
 Stop it with `Ctrl+C`, or `docker compose down`.
 
@@ -435,7 +442,78 @@ cd backend
 pytest
 ```
 
+The same tests run on every push and pull request in GitHub Actions (badge at the top).
+
 Database isolation: paste `supabase/tests/rls_memories_test.sql` into the Supabase SQL Editor and run it. The expected result is an error message reading `RLS TEST RESULT: ALL 7 CHECKS PASSED`; raising it rolls back all test data.
+
+---
+
+# 🗓 Summarize My Week API
+
+`GET /summary/week` gives a calm look back at one week, built only from your own words.
+
+```text
+GET /summary/week?start=2026-12-07
+Authorization: Bearer <Supabase access token>
+```
+
+- `start` is optional (`YYYY-MM-DD`). Without it, the week is the last 7 days, including today (UTC dates).
+- Without a valid token: `401`. A malformed date: `422`.
+
+**How it works, with no LLM and no paid API:**
+
+1. The API reads the week's entries from Supabase **as you**, using your own access token and the public anon key, never the service role key. Row Level Security still decides what comes back, and the API drops any row that isn't yours as a second layer.
+2. It counts entries and the days you journaled.
+3. It groups the entries into up to 3 **themes** by clustering their MiniLM embeddings (cosine k-means with a deterministic start, so the same week always gives the same result). Groups that are nearly identical are merged.
+4. Each theme is named after, and quotes, the entry closest to its center.
+5. For each theme it searches **older** entries with the same `match_memories` function the app uses, and shows the closest one as "you wrote about this before" when it's similar enough.
+
+Every sentence in the response is a quote from your own journal. The API never interprets, scores or advises.
+
+**Example response**
+
+```json
+{
+  "start": "2026-12-07",
+  "end": "2026-12-13",
+  "entry_count": 5,
+  "days_journaled": 4,
+  "themes": [
+    {
+      "label": "Docker day",
+      "entry_count": 3,
+      "entry_ids": ["w1", "w2", "w3"],
+      "quote": {
+        "entry_id": "w1",
+        "title": "Docker day",
+        "date": "2026-12-07",
+        "text": "Long day on the Past Me backend. Docker finally built and the healthcheck went green."
+      },
+      "wrote_before": {
+        "entry_id": "old1",
+        "title": "First commit",
+        "date": "2026-09-16",
+        "text": "Started building Past Me today. Nervous but excited.",
+        "similarity": 0.62
+      }
+    },
+    {
+      "label": "Call home",
+      "entry_count": 2,
+      "entry_ids": ["f1", "f2"],
+      "quote": {
+        "entry_id": "f1",
+        "title": "Call home",
+        "date": "2026-12-10",
+        "text": "Called Amma tonight and we laughed about old photos."
+      },
+      "wrote_before": null
+    }
+  ]
+}
+```
+
+An empty week returns `"entry_count": 0`, `"days_journaled": 0` and `"themes": []`.
 
 ---
 
@@ -537,6 +615,7 @@ Future versions of Past Me could include:
 - Mobile application support
 - Connection timelines
 - Long-term reflection patterns
+- A "This week" screen in the app built on `/summary/week`
 - User-controlled semantic sensitivity
 - Journal export
 - Additional privacy controls
