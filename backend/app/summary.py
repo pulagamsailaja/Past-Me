@@ -14,7 +14,7 @@ rates or advises. Past Me reminds. It never decides.
 import math
 import re
 from collections.abc import Callable
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 
 import numpy as np
 
@@ -29,9 +29,9 @@ QUOTE_MAX_CHARS = 220
 KMEANS_MAX_ITERATIONS = 25
 
 
-def journal_day(entry: Entry) -> date:
-    # The frontend saves each entry at local noon, so its UTC date is the day the user picked.
-    return entry.memory_date.astimezone(timezone.utc).date()
+def journal_day(moment: datetime, tz: tzinfo = timezone.utc) -> date:
+    # The frontend saves each entry at local noon, so its date in the user's zone is the day they picked.
+    return moment.astimezone(tz).date()
 
 
 def excerpt(text: str, limit: int = QUOTE_MAX_CHARS) -> str:
@@ -102,14 +102,16 @@ def cluster(vectors: np.ndarray, k: int) -> list[np.ndarray]:
     return sorted(groups, key=lambda g: (-len(g), int(g.min())))
 
 
-def _quote(entry: Entry) -> Quote:
-    return Quote(entry_id=entry.id, title=entry.title, date=journal_day(entry), text=excerpt(entry.content))
+def _quote(entry: Entry, tz: tzinfo) -> Quote:
+    return Quote(
+        entry_id=entry.id, title=entry.title, date=journal_day(entry.memory_date, tz), text=excerpt(entry.content)
+    )
 
 
-def _label(entry: Entry) -> str:
+def _label(entry: Entry, tz: tzinfo) -> str:
     if entry.title and entry.title.strip():
         return entry.title.strip()
-    day = journal_day(entry)
+    day = journal_day(entry.memory_date, tz)
     return f"{day:%B} {day.day}, {day.year}"  # no %-d: Windows strftime doesn't support it
 
 
@@ -117,6 +119,9 @@ def summarize_week(
     *,
     user_id: str,
     start: date,
+    tz: tzinfo,
+    timezone_name: str,
+    week_start: datetime,
     entries: list[Entry],
     store: MemoryStore,
     embed: Callable[[str], list[float]],
@@ -128,7 +133,9 @@ def summarize_week(
     mine.sort(key=lambda e: e.memory_date)
 
     if not mine:
-        return WeekSummary(start=start, end=end, entry_count=0, days_journaled=0, themes=[])
+        return WeekSummary(
+            start=start, end=end, timezone=timezone_name, entry_count=0, days_journaled=0, themes=[]
+        )
 
     vectors = _normalize(
         np.array([e.embedding if e.embedding is not None else embed(e.content) for e in mine], dtype=np.float64)
@@ -141,13 +148,13 @@ def summarize_week(
         representative = mine[int(members[np.argmax(vectors[members] @ center)])]
 
         wrote_before = None
-        for match in store.most_similar_before(user_id, center.tolist(), start, ECHO_CANDIDATES):
+        for match in store.most_similar_before(user_id, center.tolist(), week_start, ECHO_CANDIDATES):
             if match.id in week_ids or match.similarity < ECHO_MIN_SIMILARITY:
                 continue
             wrote_before = PastEcho(
                 entry_id=match.id,
                 title=match.title,
-                date=match.memory_date.astimezone(timezone.utc).date(),
+                date=journal_day(match.memory_date, tz),
                 text=excerpt(match.content),
                 similarity=round(match.similarity, 3),
             )
@@ -155,10 +162,10 @@ def summarize_week(
 
         themes.append(
             Theme(
-                label=_label(representative),
+                label=_label(representative, tz),
                 entry_count=len(members),
                 entry_ids=[mine[i].id for i in sorted(members)],
-                quote=_quote(representative),
+                quote=_quote(representative, tz),
                 wrote_before=wrote_before,
             )
         )
@@ -166,7 +173,8 @@ def summarize_week(
     return WeekSummary(
         start=start,
         end=end,
+        timezone=timezone_name,
         entry_count=len(mine),
-        days_journaled=len({journal_day(e) for e in mine}),
+        days_journaled=len({journal_day(e.memory_date, tz) for e in mine}),
         themes=themes,
     )

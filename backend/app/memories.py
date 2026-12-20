@@ -9,6 +9,7 @@ back. The explicit user_id filters below are a second layer, not the only one.
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Protocol
 
 from fastapi import Depends
@@ -40,15 +41,15 @@ class Match:
 
 
 class MemoryStore(Protocol):
-    def entries_between(self, user_id: str, start: date, end_exclusive: date) -> list[Entry]: ...
+    def entries_between(self, user_id: str, start: datetime, end_exclusive: datetime) -> list[Entry]: ...
 
     def most_similar_before(
-        self, user_id: str, embedding: list[float], before: date, limit: int
+        self, user_id: str, embedding: list[float], before: datetime, limit: int
     ) -> list[Match]: ...
 
 
-def _utc_midnight(day: date) -> str:
-    return datetime.combine(day, time.min, tzinfo=timezone.utc).isoformat()
+def _utc_iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat()
 
 
 def _parse_timestamp(value: str) -> datetime:
@@ -75,13 +76,13 @@ class SupabaseMemoryStore:
         client.postgrest.auth(access_token)  # every query now runs as this user
         return cls(client)
 
-    def entries_between(self, user_id: str, start: date, end_exclusive: date) -> list[Entry]:
+    def entries_between(self, user_id: str, start: datetime, end_exclusive: datetime) -> list[Entry]:
         result = (
             self._client.table("memories")
             .select("id, user_id, title, content, memory_date, embedding")
             .eq("user_id", user_id)
-            .gte("memory_date", _utc_midnight(start))
-            .lt("memory_date", _utc_midnight(end_exclusive))
+            .gte("memory_date", _utc_iso(start))
+            .lt("memory_date", _utc_iso(end_exclusive))
             .order("memory_date")
             .limit(MAX_ENTRIES_PER_WEEK)
             .execute()
@@ -99,14 +100,14 @@ class SupabaseMemoryStore:
         ]
 
     def most_similar_before(
-        self, user_id: str, embedding: list[float], before: date, limit: int
+        self, user_id: str, embedding: list[float], before: datetime, limit: int
     ) -> list[Match]:
         result = self._client.rpc(
             "match_memories",
             {
                 "query_embedding": "[" + ",".join(f"{x:.7f}" for x in embedding) + "]",
                 "match_user_id": user_id,  # the function also requires auth.uid() = this id
-                "before_date": _utc_midnight(before),
+                "before_date": _utc_iso(before),
                 "match_count": limit,
             },
         ).execute()
@@ -126,6 +127,11 @@ def get_memory_store(user: CurrentUser = Depends(get_current_user)) -> MemorySto
     return SupabaseMemoryStore.for_user(user.access_token)
 
 
-def week_bounds(start: date) -> tuple[date, date]:
-    """[start, start + 7 days): seven whole UTC days."""
-    return start, start + timedelta(days=7)
+def week_bounds(start: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    """[local midnight of start, local midnight 7 days later), as aware datetimes.
+
+    zoneinfo handles daylight saving: a week that springs forward is 167 hours long.
+    """
+    begin = datetime.combine(start, time.min, tzinfo=tz)
+    end = datetime.combine(start + timedelta(days=7), time.min, tzinfo=tz)
+    return begin, end

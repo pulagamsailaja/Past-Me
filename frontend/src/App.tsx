@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import "./App.css";
+import ThisWeekPage from "./components/ThisWeekPage";
 import {
   createEmbedding,
   findPastConnections,
@@ -75,6 +76,7 @@ function App() {
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("new");
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [weekOpen, setWeekOpen] = useState(false);
   const [mobileJournalsOpen, setMobileJournalsOpen] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [calendarSelectedDay, setCalendarSelectedDay] = useState<string | null>(null);
@@ -318,12 +320,32 @@ function App() {
     }
   }
 
+  function openThisWeek() {
+    setWeekOpen(true);
+    setTimelineOpen(false);
+    setMobileJournalsOpen(false);
+    setJournalMenuOpen(false);
+    setAccountMenuOpen(false);
+  }
+
+  // The API needs the current access token; getSession() refreshes it if it has expired.
+  const getAccessToken = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? null;
+  }, []);
+
+  function openEntryById(entryId: string) {
+    const memory = memories.find((item) => item.id === entryId);
+    if (memory) openJournal(memory);
+  }
+
   function startNewJournal(userId?: string) {
     const id = userId ?? session?.user.id;
 
     setDraftReady(false);
     setEditorMode("new");
     setTimelineOpen(false);
+    setWeekOpen(false);
     setMobileJournalsOpen(false);
     setSelectedMemoryId(null);
     setJournalMessage("");
@@ -357,6 +379,7 @@ function App() {
 
   function openJournal(memory: Memory) {
     setTimelineOpen(false);
+    setWeekOpen(false);
     setMobileJournalsOpen(false);
     setSelectedMemoryId(memory.id);
     setEditorMode("view");
@@ -368,6 +391,7 @@ function App() {
   function startEditing() {
     if (!selectedMemory) return;
     setTimelineOpen(false);
+    setWeekOpen(false);
     setJournalTitle(selectedMemory.title ?? "");
     setJournalContent(selectedMemory.content);
     setJournalDate(toDateInputValue(selectedMemory.memory_date));
@@ -795,7 +819,8 @@ async function saveNewJournal(e: React.FormEvent) {
         </div>
 
         <div className="sidebar-bottom">
-          <button className={`sidebar-tool-button ${timelineOpen ? "timeline-nav-active" : ""}`} onClick={() => { setTimelineOpen(true); setMobileJournalsOpen(false); setJournalMenuOpen(false); setAccountMenuOpen(false); }}><span>◷</span><span>Journaling Calendar</span></button>
+          <button className={`sidebar-tool-button ${timelineOpen ? "timeline-nav-active" : ""}`} onClick={() => { setTimelineOpen(true); setWeekOpen(false); setMobileJournalsOpen(false); setJournalMenuOpen(false); setAccountMenuOpen(false); }}><span>◷</span><span>Journaling Calendar</span></button>
+          <button className={`sidebar-tool-button ${weekOpen ? "timeline-nav-active" : ""}`} onClick={openThisWeek}><span>❋</span><span>This week</span></button>
           <button className="sidebar-tool-button" onClick={takeMeBack}><span>✦</span><span>Take me back</span></button>
           <button className="sidebar-tool-button" onClick={openPocketNote}><span>♡</span><span>Pocket Note</span></button>
           <p className="sidebar-principle">Past Me reminds.<br />It never decides.</p>
@@ -825,6 +850,16 @@ async function saveNewJournal(e: React.FormEvent) {
         </header>
 
         <div className="workspace-stage" key={`${editorMode}-${selectedMemoryId ?? "new"}`}>
+          {weekOpen && (
+            <ThisWeekPage
+              getAccessToken={getAccessToken}
+              onOpenEntry={openEntryById}
+              canOpenEntry={(entryId) => memories.some((item) => item.id === entryId)}
+              onSignInAgain={handleLogout}
+              onNewJournal={() => startNewJournal()}
+            />
+          )}
+
           {timelineOpen && (
             <section className="memory-timeline-page" aria-label="Journaling Calendar">
               <p className="eyebrow">YOUR WRITING JOURNEY</p>
@@ -1113,7 +1148,7 @@ async function saveNewJournal(e: React.FormEvent) {
             </section>
           )}
 
-          {!timelineOpen && editorMode === "new" && (
+          {!timelineOpen && !weekOpen && editorMode === "new" && (
             <section className="journal-compose-page">
               <div className="compose-topline">
                 <input
@@ -1168,7 +1203,7 @@ async function saveNewJournal(e: React.FormEvent) {
             </section>
           )}
 
-          {!timelineOpen && editorMode === "view" && selectedMemory && (
+          {!timelineOpen && !weekOpen && editorMode === "view" && selectedMemory && (
             <article className="journal-reading-page">
               <div className="reading-topline">
                 <p>{formatDate(selectedMemory.memory_date)}</p>
@@ -1209,7 +1244,7 @@ async function saveNewJournal(e: React.FormEvent) {
             </article>
           )}
 
-          {!timelineOpen && editorMode === "edit" && selectedMemory && (
+          {!timelineOpen && !weekOpen && editorMode === "edit" && selectedMemory && (
             <section className="journal-compose-page edit-compose-page">
               <div className="compose-topline">
                 <input
@@ -1251,7 +1286,7 @@ async function saveNewJournal(e: React.FormEvent) {
             </section>
           )}
 
-          {!timelineOpen && editorMode === "view" && !selectedMemory && (
+          {!timelineOpen && !weekOpen && editorMode === "view" && !selectedMemory && (
             <div className="workspace-empty">
               <span>✦</span>
               <h2>Your story starts here.</h2>

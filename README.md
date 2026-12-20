@@ -1,6 +1,7 @@
 # ✦ Past Me
 
 [![Backend tests](https://github.com/pulagamsailaja/Past-Me/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/pulagamsailaja/Past-Me/actions/workflows/backend-tests.yml)
+[![Frontend tests](https://github.com/pulagamsailaja/Past-Me/actions/workflows/frontend-tests.yml/badge.svg)](https://github.com/pulagamsailaja/Past-Me/actions/workflows/frontend-tests.yml)
 
 > **Past Me reminds. It never decides.**
 
@@ -227,6 +228,14 @@ Users can select previous entries and read, edit, rename, or delete them.
 
 ---
 
+# 🗓 This Week
+
+A **This week** page shows the last 7 days in your own words: how many journals you wrote and on how many days, up to three themes with a quote from the entry that best represents each, and an older entry you wrote about the same thing, with its date and a link to open it. Arrows move between weeks. Weeks follow your device's time zone.
+
+It is powered by the `GET /summary/week` API below, with no LLM.
+
+---
+
 # 🔐 Authentication & Privacy
 
 Past Me uses **Supabase Authentication**.
@@ -328,7 +337,11 @@ Past-Me/
 │   ├── src/
 │   │   ├── App.tsx
 │   │   ├── App.css
+│   │   ├── components/
+│   │   │   └── ThisWeekPage.tsx  # "This week" page (+ tests)
 │   │   └── lib/
+│   │       ├── api.ts       # typed client for the backend
+│   │       ├── dates.ts     # local-date helpers
 │   │       ├── memoryAI.ts  # in-browser embeddings + matching
 │   │       └── supabase.ts
 │   ├── package.json
@@ -338,7 +351,9 @@ Past-Me/
 │   ├── migrations/          # versioned database schema
 │   └── tests/               # RLS isolation test
 │
-├── .github/workflows/      # CI: backend tests on every push and PR
+├── .github/workflows/      # CI: backend and frontend tests on every push and PR
+├── docs/isolation-test.md  # two-account end-to-end isolation test
+├── tools/isolation-check.ps1
 ├── docker-compose.yml
 └── README.md
 ```
@@ -362,12 +377,15 @@ cd Past-Me
 
 # 2. Frontend
 
-Create `frontend/.env`:
+Create `frontend/.env` (or copy `frontend/.env.example`):
 
 ```env
 VITE_SUPABASE_URL=your_supabase_project_url
 VITE_SUPABASE_ANON_KEY=your_supabase_publishable_key
+VITE_API_URL=http://localhost:8000
 ```
+
+`VITE_API_URL` points the **This week** page at the backend. Everything else in the app works without the backend.
 
 Then:
 
@@ -442,7 +460,16 @@ cd backend
 pytest
 ```
 
-The same tests run on every push and pull request in GitHub Actions (badge at the top).
+Frontend (Vitest + React Testing Library, API mocked):
+
+```bash
+cd frontend
+npm test
+```
+
+Both test suites run on every push and pull request in GitHub Actions (badges at the top).
+
+End-to-end isolation with two real accounts: follow [`docs/isolation-test.md`](docs/isolation-test.md), which runs `tools/isolation-check.ps1`.
 
 Database isolation: paste `supabase/tests/rls_memories_test.sql` into the Supabase SQL Editor and run it. The expected result is an error message reading `RLS TEST RESULT: ALL 7 CHECKS PASSED`; raising it rolls back all test data.
 
@@ -453,11 +480,13 @@ Database isolation: paste `supabase/tests/rls_memories_test.sql` into the Supaba
 `GET /summary/week` gives a calm look back at one week, built only from your own words.
 
 ```text
-GET /summary/week?start=2026-12-07
+GET /summary/week?start=2026-12-07&tz=America/Chicago
 Authorization: Bearer <Supabase access token>
 ```
 
-- `start` is optional (`YYYY-MM-DD`). Without it, the week is the last 7 days, including today (UTC dates).
+- `start` is optional (`YYYY-MM-DD`). Without it, the week is the last 7 days, including today.
+- `tz` is optional: an IANA time zone such as `America/Chicago` (default `UTC`). Weeks start and end at the user's local midnight, so an entry written at 9 pm on Sunday stays in Sunday's week. Daylight-saving weeks are handled. Unknown zones return `422`.
+- The browser origins allowed to call the API come from `CORS_ORIGINS` in `backend/.env` (default: the Vite dev server).
 - Without a valid token: `401`. A malformed date: `422`.
 
 **How it works, with no LLM and no paid API:**
@@ -476,6 +505,7 @@ Every sentence in the response is a quote from your own journal. The API never i
 {
   "start": "2026-12-07",
   "end": "2026-12-13",
+  "timezone": "America/Chicago",
   "entry_count": 5,
   "days_journaled": 4,
   "themes": [
@@ -615,7 +645,6 @@ Future versions of Past Me could include:
 - Mobile application support
 - Connection timelines
 - Long-term reflection patterns
-- A "This week" screen in the app built on `/summary/week`
 - User-controlled semantic sensitivity
 - Journal export
 - Additional privacy controls
