@@ -2,7 +2,7 @@
 
 **Question:** can one signed-in user ever see another user's journals through `GET /summary/week`?
 
-**Answer, tested:** _pending: fill in the Results section after the first run._
+**Answer, tested:** no. On 20 Dec 2026, two real accounts over 26 weeks of `/summary/week` results shared zero entry ids, and missing or forged tokens were refused with 401. See Results.
 
 This test runs against the real stack (Docker backend + live Supabase), with two real accounts. It complements:
 
@@ -67,4 +67,4 @@ ISOLATION CHECK PASSED
 
 | Date | Stack | A journals | B journals | Shared ids | No token | Forged token | In-app check | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| _pending_ | Docker backend on Windows + live Supabase | | | | | | | |
+| 2026-12-20 | Docker backend on Windows + live Supabase, `-TimeZone America/Chicago`, 26 weeks | 9 | 1 | 0 | 401 | 401 | Not recorded | **ISOLATION CHECK PASSED** (all 7 checks) |
