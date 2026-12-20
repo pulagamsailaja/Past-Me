@@ -6,3 +6,4 @@ python-dotenv==1.2.4
 supabase==2.34.3
 sentence-transformers==6.3.0
 numpy==2.5.3  # used directly by app/summary.py
+tzdata==2026.6  # time zone database for zoneinfo (Windows and slim images have none)

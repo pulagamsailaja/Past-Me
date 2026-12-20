@@ -4,9 +4,10 @@ Past Me reminds. It never decides.
 """
 
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -26,7 +27,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Past Me API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Past Me API", version="0.4.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -49,18 +50,44 @@ def me(user: CurrentUser = Depends(get_current_user)) -> dict:
     return {"user_id": user.id}
 
 
+def resolve_timezone(name: str) -> ZoneInfo:
+    """An IANA zone such as America/Chicago, or a 422 that says what was wrong."""
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown time zone '{name[:64]}'. Use an IANA name such as America/Chicago.",
+        ) from None
+
+
 @app.get("/summary/week", tags=["summary"], response_model=WeekSummary)
 def summary_week(
     start: date | None = Query(
         default=None,
-        description="First day of the week (YYYY-MM-DD, UTC). Defaults to the last 7 days, including today.",
+        description="First day of the week (YYYY-MM-DD) in `tz`. Defaults to the last 7 days, including today.",
+    ),
+    tz: str = Query(
+        default="UTC",
+        max_length=64,
+        description="IANA time zone for the week's days, e.g. America/Chicago. Defaults to UTC.",
     ),
     user: CurrentUser = Depends(get_current_user),
     store: MemoryStore = Depends(get_memory_store),
 ) -> WeekSummary:
     """Counts, themes and quotes from the caller's own week. No advice, no generated text."""
+    zone = resolve_timezone(tz)
     if start is None:
-        start = datetime.now(timezone.utc).date() - timedelta(days=6)
-    week_start, week_end_exclusive = week_bounds(start)
+        start = datetime.now(zone).date() - timedelta(days=6)
+    week_start, week_end_exclusive = week_bounds(start, zone)
     entries = store.entries_between(user.id, week_start, week_end_exclusive)
-    return summarize_week(user_id=user.id, start=week_start, entries=entries, store=store, embed=embed)
+    return summarize_week(
+        user_id=user.id,
+        start=start,
+        tz=zone,
+        timezone_name=zone.key,
+        week_start=week_start,
+        entries=entries,
+        store=store,
+        embed=embed,
+    )

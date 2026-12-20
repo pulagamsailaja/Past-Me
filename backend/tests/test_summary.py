@@ -49,10 +49,7 @@ class FakeStore:
 
     def entries_between(self, user_id, start, end_exclusive):
         self.calls.append(("entries_between", user_id, start, end_exclusive))
-        return [
-            e for e in self.entries
-            if start <= e.memory_date.date() < end_exclusive
-        ]
+        return [e for e in self.entries if start <= e.memory_date < end_exclusive]
 
     def most_similar_before(self, user_id, embedding, before, limit):
         self.calls.append(("most_similar_before", user_id, before, limit))
@@ -95,6 +92,7 @@ def test_empty_week(client, signed_in_as_a, use_store):
     assert response.json() == {
         "start": "2026-12-07",
         "end": "2026-12-13",
+        "timezone": "UTC",
         "entry_count": 0,
         "days_journaled": 0,
         "themes": [],
@@ -136,7 +134,7 @@ def test_normal_week(client, signed_in_as_a, use_store, monkeypatch):
 
     # Older entries are searched strictly before the week starts.
     echo_calls = [c for c in store.calls if c[0] == "most_similar_before"]
-    assert all(call[2] == date(2026, 12, 7) for call in echo_calls)
+    assert all(call[2] == datetime(2026, 12, 7, tzinfo=timezone.utc) for call in echo_calls)
 
 
 def test_quotes_are_only_the_users_own_words(client, signed_in_as_a, use_store):
@@ -196,7 +194,8 @@ def test_default_week_is_last_7_days(client, signed_in_as_a, use_store):
     today = datetime.now(timezone.utc).date()
     assert body["start"] == str(today - timedelta(days=6))
     assert body["end"] == str(today)
-    assert store.calls == [("entries_between", USER_A, today - timedelta(days=6), today + timedelta(days=1))]
+    week_start = datetime.combine(today - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
+    assert store.calls == [("entries_between", USER_A, week_start, week_start + timedelta(days=7))]
 
 
 def test_bad_start_date_is_rejected(client, signed_in_as_a, use_store):
@@ -239,12 +238,14 @@ def test_supabase_queries_run_as_the_user(monkeypatch):
     monkeypatch.setattr("app.memories.create_client", fake_create_client)
 
     store = SupabaseMemoryStore.for_user("token-for-a")
-    store.entries_between(USER_A, WEEK, WEEK + timedelta(days=7))
+    monday = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    store.entries_between(USER_A, monday, monday + timedelta(days=7))
 
     assert recorded["token"] == "token-for-a"
     assert recorded["key"] == "test-anon-key"  # the public key, never a service role key
     assert recorded["table"] == "memories"
     assert ("eq", ("user_id", USER_A)) in recorded["steps"]
+    assert ("gte", ("memory_date", "2026-12-07T00:00:00+00:00")) in recorded["steps"]
 
 
 @pytest.mark.parametrize(
@@ -261,3 +262,78 @@ def test_supabase_queries_run_as_the_user(monkeypatch):
 )
 def test_excerpt_cuts_cleanly(text, expected):
     assert excerpt(text) == expected
+
+
+# --- Time zones ------------------------------------------------------------
+
+CHICAGO = "America/Chicago"
+
+
+def test_late_evening_entry_lands_on_the_users_local_day(client, signed_in_as_a, use_store):
+    """Sunday 9 pm in Chicago is already Monday 03:00 UTC."""
+    sunday_night = Entry(
+        id="late", user_id=USER_A, title="Sunday night", content="Wrote late after the long call.",
+        memory_date=datetime(2026, 12, 14, 3, 0, tzinfo=timezone.utc), embedding=vec(0, 1),
+    )
+    use_store(FakeStore([sunday_night]))
+
+    local = client.get("/summary/week", params={"start": "2026-12-07", "tz": CHICAGO}, headers=AUTH).json()
+    utc = client.get("/summary/week", params={"start": "2026-12-07"}, headers=AUTH).json()
+
+    assert local["timezone"] == CHICAGO
+    assert local["entry_count"] == 1                     # Dec 13 in Chicago: inside Dec 7-13
+    assert local["themes"][0]["quote"]["date"] == "2026-12-13"
+    assert utc["entry_count"] == 0                       # Dec 14 in UTC: next week
+
+
+def test_week_bounds_are_local_midnights(client, signed_in_as_a, use_store):
+    store = use_store(FakeStore())
+
+    client.get("/summary/week", params={"start": "2026-12-07", "tz": CHICAGO}, headers=AUTH)
+
+    _, _, start, end = store.calls[0]
+    assert start.astimezone(timezone.utc) == datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
+    assert end.astimezone(timezone.utc) == datetime(2026, 12, 14, 6, 0, tzinfo=timezone.utc)
+
+
+def test_daylight_saving_week_is_167_hours(client, signed_in_as_a, use_store):
+    """US clocks spring forward on 14 March 2027: that local week is an hour short."""
+    store = use_store(FakeStore())
+
+    client.get("/summary/week", params={"start": "2027-03-08", "tz": CHICAGO}, headers=AUTH)
+
+    _, _, start, end = store.calls[0]
+    # Measure in UTC: Python subtracts two datetimes in the same zone as wall-clock time (7 days).
+    assert end.astimezone(timezone.utc) - start.astimezone(timezone.utc) == timedelta(hours=167)
+    assert end.astimezone(timezone.utc) == datetime(2027, 3, 15, 5, 0, tzinfo=timezone.utc)
+
+
+def test_older_entries_are_searched_before_the_local_week_start(client, signed_in_as_a, use_store):
+    store = use_store(FakeStore([entry("a1", 0, "Hello", embedding=vec(0, 1))]))
+
+    client.get("/summary/week", params={"start": "2026-12-07", "tz": CHICAGO}, headers=AUTH)
+
+    before = [c[2] for c in store.calls if c[0] == "most_similar_before"]
+    assert before == [datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)]
+
+
+def test_default_week_uses_today_in_the_users_zone(client, signed_in_as_a, use_store):
+    store = use_store(FakeStore())
+
+    body = client.get("/summary/week", params={"tz": "Pacific/Kiritimati"}, headers=AUTH).json()
+
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Pacific/Kiritimati")).date()  # UTC+14: often a day ahead of UTC
+    assert body["end"] == str(today)
+    assert body["timezone"] == "Pacific/Kiritimati"
+
+
+@pytest.mark.parametrize("bad", ["Mars/Olympus_Mons", "../../etc/passwd", "America/", "x" * 65])
+def test_unknown_time_zone_is_rejected(client, signed_in_as_a, use_store, bad):
+    store = use_store(FakeStore())
+
+    response = client.get("/summary/week", params={"tz": bad}, headers=AUTH)
+
+    assert response.status_code == 422
+    assert store.calls == []  # nothing was read

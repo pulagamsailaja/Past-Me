@@ -33,6 +33,7 @@ class Theme(BaseModel):
 class WeekSummary(BaseModel):
     start: date
     end: date = Field(description="Last day of the week, inclusive")
+    timezone: str = Field(description="IANA time zone the week's days were counted in")
     entry_count: int = Field(ge=0)
     days_journaled: int = Field(ge=0, le=7)
     themes: list[Theme]

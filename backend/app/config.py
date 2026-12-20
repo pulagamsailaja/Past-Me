@@ -14,22 +14,26 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"  # Vite dev server
 
 
 @dataclass(frozen=True)
 class Settings:
     supabase_url: str
     supabase_anon_key: str
-    frontend_url: str
+    cors_origins: tuple[str, ...]
     embedding_model: str
     load_model_on_startup: bool
 
     @property
     def allowed_origins(self) -> list[str]:
-        origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
-        if self.frontend_url:
-            origins.append(self.frontend_url)
-        return origins
+        return list(self.cors_origins)
+
+
+def _origins(raw: str, extra: str) -> tuple[str, ...]:
+    """Comma-separated origins, no trailing slashes. FRONTEND_URL (Day 2's name) is still honored."""
+    items = [o.strip().rstrip("/") for o in f"{raw},{extra}".split(",")]
+    return tuple(dict.fromkeys(o for o in items if o))
 
 
 def _as_bool(value: str) -> bool:
@@ -52,7 +56,9 @@ def get_settings() -> Settings:
     return Settings(
         supabase_url=required["SUPABASE_URL"].rstrip("/"),
         supabase_anon_key=required["SUPABASE_ANON_KEY"],
-        frontend_url=os.getenv("FRONTEND_URL", "").strip().rstrip("/"),
+        cors_origins=_origins(
+            os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS), os.getenv("FRONTEND_URL", "")
+        ),
         embedding_model=os.getenv("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
         load_model_on_startup=_as_bool(os.getenv("LOAD_MODEL_ON_STARTUP", "true")),
     )

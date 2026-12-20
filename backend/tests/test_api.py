@@ -47,3 +47,39 @@ def test_user_id_comes_from_the_token(client, monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"user_id": "user-from-token"}
+
+
+def _preflight(client, origin):
+    return client.options(
+        "/summary/week",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+
+
+def test_cors_allows_the_vite_dev_origin(client):
+    response = _preflight(client, "http://localhost:5173")
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_refuses_other_origins(client):
+    response = _preflight(client, "https://evil.example.com")
+
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_origins_come_from_the_environment(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://past-me.example.com/, http://localhost:5173")
+    monkeypatch.setenv("FRONTEND_URL", "")
+    get_settings.cache_clear()
+    try:
+        assert get_settings().allowed_origins == ["https://past-me.example.com", "http://localhost:5173"]
+    finally:
+        get_settings.cache_clear()
