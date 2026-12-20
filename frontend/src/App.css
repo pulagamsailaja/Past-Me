@@ -625,7 +625,7 @@ input,textarea{color:inherit}
   .mobile-journals-open .sidebar-search{display:block}
   .mobile-journals-open .sidebar-search.open{display:flex}
   .mobile-journals-open .sidebar-history{display:block}
-  .sidebar-bottom{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-top:10px;margin-top:10px}
+  .sidebar-bottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding-top:10px;margin-top:10px}
   .sidebar-tool-button{min-height:44px;padding:8px 4px;gap:5px;font-size:11px;justify-content:center;text-align:center}
   .sidebar-tool-button span:first-child{flex-shrink:0}
   .history-item{min-height:44px;align-items:center}
@@ -879,3 +879,34 @@ input,textarea{color:inherit}
     font-size: 24px;
   }
 }
+/* DAY 4 — THIS WEEK (summary from the API) */
+.week-panel .calendar-header{margin-bottom:6px}
+.week-panel .calendar-stats{margin-top:14px}
+.week-status{display:grid;justify-items:center;gap:8px;padding:26px 12px 14px;color:#847568;font-size:13px;line-height:1.6;text-align:center}
+.week-status p{margin:0}
+.week-status .secondary-button{margin-top:8px}
+.week-empty-title{color:#4b3d31;font:500 20px Georgia,"Times New Roman",serif}
+.week-error .week-empty-title{color:#7a4b3a}
+.week-spinner{width:22px;height:22px;border:2px solid #e2d5c6;border-top-color:#9e7d5a;border-radius:50%;animation:week-spin .9s linear infinite}
+@keyframes week-spin{to{transform:rotate(360deg)}}
+.week-themes{display:grid;gap:16px;margin-top:18px}
+.week-theme{padding:23px;border:1px solid #e4d8c9;border-radius:18px;background:#fffaf4}
+.week-theme-header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:14px}
+.week-theme-header h3{margin:0;min-width:0;color:#46382d;font:500 23px/1.25 Georgia,"Times New Roman",serif;overflow-wrap:anywhere}
+.week-theme-count{flex-shrink:0;padding:4px 10px;border-radius:999px;background:#f2e9de;color:#857363;font-size:11px;font-weight:700}
+.week-quote,.week-echo-quote{margin:0;color:#4e4035;font:italic 400 16px/1.7 Georgia,"Times New Roman",serif;overflow-wrap:anywhere}
+.week-quote-meta{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;color:#968676;font-size:12px}
+.week-link{flex-shrink:0;padding:6px 12px;border:1px solid #dfd2c2;border-radius:999px;background:#fffdf9;color:#725b45;font-size:12px;font-weight:700}
+.week-link:hover{background:#efe3d4}
+.week-echo{margin-top:18px;padding:16px 18px;border-left:3px solid #c9ab8a;border-radius:4px 12px 12px 4px;background:#f6eee4}
+.week-echo-label{margin:0 0 8px;color:#9a856e;font-size:10px;font-weight:850;letter-spacing:1.6px;text-transform:uppercase}
+.week-echo-quote{font-size:15px;color:#5d4d40}
+.week-link:focus-visible{outline:3px solid #ad8d69;outline-offset:2px}
+@media(max-width:700px){
+  .week-theme{padding:16px;border-radius:14px}
+  .week-theme-header h3{font-size:20px}
+  .week-quote{font-size:15px}
+  .week-echo{padding:13px 14px}
+  .week-quote-meta{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){.week-spinner{animation:none}}
