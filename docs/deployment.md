@@ -67,9 +67,11 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
    - **Site URL:** `https://past-me.vercel.app`
    - **Redirect URLs:** add `https://past-me.vercel.app/**` and `http://localhost:5173/**`
 
-   These matter only if an email ever contains a link (step 3 switches sign-up to a code).
+   These matter only if an email ever contains a link.
 
-3. **Supabase → Authentication → Emails → Confirm signup:** send a code instead of a link. Replace the template with:
+3. **Email confirmation (public demo: off).** Supabase → Authentication → Sign In / Providers → Email → **Confirm email: off**. Sign-up then opens the journal immediately, so a recruiter never waits for an email. Privacy does not depend on this: row-level security keeps every account's journals separate.
+
+   **To confirm emails with a code instead** (built and tested, used automatically once confirmation is on): Supabase only allows editing email templates with **custom SMTP**, so first connect an email service under Authentication → Emails → SMTP Settings. Then turn **Confirm email** back on and replace the **Confirm signup** template with:
    - **Subject:** `{{ .Token }} is your Past Me code`
    - **Body:**
      ```html
@@ -84,7 +86,7 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 
 Use a private window, so nothing cached from local development is used.
 
-1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). The email contains a code; type it in, and the app opens.
+1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). With confirmation off, the journal opens right away. (With confirmation and the code template on, type the emailed code instead.)
 2. **Write a journal** and save it.
 3. Open **This week**: the journal appears in the counts and as a theme.
 4. **F12 → Network → Fetch/XHR**, filter `summary`, click ‹ then ›:

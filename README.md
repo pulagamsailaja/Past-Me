@@ -242,7 +242,7 @@ It is powered by the `GET /summary/week` API below, with no LLM.
 
 # 🔐 Authentication & Privacy
 
-Past Me uses **Supabase Authentication** with email and password. New accounts confirm their email by typing a code from the confirmation email, so no links or redirects are involved. A signed-in user can only ever read their own journals. Three independent layers enforce this, and each one is tested:
+Past Me uses **Supabase Authentication** with email and password. Email confirmation by typed code is built in (no links or redirects); on the public demo, confirmation is switched off so sign-up opens the journal immediately. A signed-in user can only ever read their own journals. Three independent layers enforce this, and each one is tested:
 
 | Layer | Test | Result |
 | --- | --- | --- |
