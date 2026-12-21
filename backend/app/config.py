@@ -24,6 +24,7 @@ class Settings:
     cors_origins: tuple[str, ...]
     embedding_model: str
     load_model_on_startup: bool
+    embed_missing_entries: bool
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -61,4 +62,7 @@ def get_settings() -> Settings:
         ),
         embedding_model=os.getenv("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
         load_model_on_startup=_as_bool(os.getenv("LOAD_MODEL_ON_STARTUP", "true")),
+        # false on small hosts: never import PyTorch; entries without a stored
+        # embedding are still counted but left out of themes.
+        embed_missing_entries=_as_bool(os.getenv("EMBED_MISSING_ENTRIES", "true")),
     )

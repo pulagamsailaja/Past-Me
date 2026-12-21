@@ -124,7 +124,7 @@ def summarize_week(
     week_start: datetime,
     entries: list[Entry],
     store: MemoryStore,
-    embed: Callable[[str], list[float]],
+    embed: Callable[[str], list[float]] | None,
 ) -> WeekSummary:
     end = start + timedelta(days=6)
 
@@ -137,15 +137,23 @@ def summarize_week(
             start=start, end=end, timezone=timezone_name, entry_count=0, days_journaled=0, themes=[]
         )
 
+    # Themes need a vector per entry. The browser stores one with every journal; older entries
+    # without one are embedded here, unless the server runs without the model (embed is None).
+    themed = [e for e in mine if e.embedding is not None or embed is not None]
+    if not themed:
+        return WeekSummary(
+            start=start, end=end, timezone=timezone_name, entry_count=len(mine),
+            days_journaled=len({journal_day(e.memory_date, tz) for e in mine}), themes=[],
+        )
     vectors = _normalize(
-        np.array([e.embedding if e.embedding is not None else embed(e.content) for e in mine], dtype=np.float64)
+        np.array([e.embedding if e.embedding is not None else embed(e.content) for e in themed], dtype=np.float64)
     )
 
     themes: list[Theme] = []
     week_ids = {e.id for e in mine}
-    for members in cluster(vectors, theme_count(len(mine))):
+    for members in cluster(vectors, theme_count(len(themed))):
         center = _normalize(vectors[members].mean(axis=0, keepdims=True))[0]
-        representative = mine[int(members[np.argmax(vectors[members] @ center)])]
+        representative = themed[int(members[np.argmax(vectors[members] @ center)])]
 
         wrote_before = None
         for match in store.most_similar_before(user_id, center.tolist(), week_start, ECHO_CANDIDATES):
@@ -164,7 +172,7 @@ def summarize_week(
             Theme(
                 label=_label(representative, tz),
                 entry_count=len(members),
-                entry_ids=[mine[i].id for i in sorted(members)],
+                entry_ids=[themed[i].id for i in sorted(members)],
                 quote=_quote(representative, tz),
                 wrote_before=wrote_before,
             )
