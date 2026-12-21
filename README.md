@@ -242,7 +242,7 @@ It is powered by the `GET /summary/week` API below, with no LLM.
 
 # 🔐 Authentication & Privacy
 
-Past Me uses **Supabase Authentication** with email and password. Email confirmation and **Forgot password?** both work with a typed code from the email (no links or redirects); they need custom SMTP in Supabase, see [`docs/deployment.md`](docs/deployment.md). On the public demo, confirmation is switched off so sign-up opens the journal immediately. A signed-in user can only ever read their own journals. Three independent layers enforce this, and each one is tested:
+Past Me uses **Supabase Authentication** with email and password. New accounts confirm their email, and **Forgot password?** resets a password, with a 6-digit code from the email: no links or redirects, so it works the same on a phone and a laptop. Emails are sent through custom SMTP (setup in [`docs/deployment.md`](docs/deployment.md)). A signed-in user can only ever read their own journals. Three independent layers enforce this, and each one is tested:
 
 | Layer | Test | Result |
 | --- | --- | --- |
