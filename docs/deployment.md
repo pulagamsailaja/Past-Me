@@ -67,13 +67,24 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
    - **Site URL:** `https://past-me.vercel.app`
    - **Redirect URLs:** add `https://past-me.vercel.app/**` and `http://localhost:5173/**`
 
-   Sign-up sends the confirmation link back to the site the person signed up on (`emailRedirectTo`), and Supabase only allows URLs on this list.
+   These matter only if an email ever contains a link (step 3 switches sign-up to a code).
+
+3. **Supabase → Authentication → Emails → Confirm signup:** send a code instead of a link. Replace the template with:
+   - **Subject:** `{{ .Token }} is your Past Me code`
+   - **Body:**
+     ```html
+     <h2>Welcome to Past Me</h2>
+     <p>Your code is:</p>
+     <p style="font-size:28px;font-weight:700;letter-spacing:6px">{{ .Token }}</p>
+     <p>Type it into the Past Me sign-up page. It expires in an hour.</p>
+     ```
+   After **Create Account**, the app asks for this code and calls `supabase.auth.verifyOtp({ email, token, type: "email" })`. A login before confirming sends a fresh code. A new code can be requested once a minute.
 
 ## 4. Smoke test the live site
 
 Use a private window, so nothing cached from local development is used.
 
-1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). Confirm the email: the link must open the **Vercel** site, not localhost.
+1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). The email contains a code; type it in, and the app opens.
 2. **Write a journal** and save it.
 3. Open **This week**: the journal appears in the counts and as a theme.
 4. **F12 → Network → Fetch/XHR**, filter `summary`, click ‹ then ›:
