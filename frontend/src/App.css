@@ -910,3 +910,12 @@ input,textarea{color:inherit}
   .week-quote-meta{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){.week-spinner{animation:none}}
+
+/* DAY 5 — phone header: the brand bar sat on top of the New Journal / Journals row,
+   which showed through its translucent background and could not be tapped. */
+@media(max-width:700px){
+  .journal-sidebar{padding-top:72px}
+  .workspace-header{top:0;right:0;left:0;z-index:60;background:#f8f5ef;backdrop-filter:none}
+  .journal-workspace{padding-top:0}
+}
+.week-slow{max-width:420px;margin:4px auto 0;color:#968676;font-size:12px}
