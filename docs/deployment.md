@@ -69,9 +69,11 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 
    These matter only if an email ever contains a link.
 
-3. **Email confirmation (public demo: off).** Supabase → Authentication → Sign In / Providers → Email → **Confirm email: off**. Sign-up then opens the journal immediately, so a recruiter never waits for an email. Privacy does not depend on this: row-level security keeps every account's journals separate.
-
-   **To confirm emails with a code instead** (built and tested, used automatically once confirmation is on): Supabase only allows editing email templates with **custom SMTP**, so first connect an email service under Authentication → Emails → SMTP Settings. Then turn **Confirm email** back on and replace the **Confirm signup** template with:
+3. **Email codes instead of links (live).** Supabase only allows editing email templates with **custom SMTP**, so:
+   - **Gmail app password:** with 2-Step Verification on, create one at myaccount.google.com/apppasswords.
+   - **Authentication → Emails → SMTP Settings:** Enable custom SMTP; Host `smtp.gmail.com`; Port `465`; Username and Sender email = the same Gmail address; Password = the app password (no spaces); Sender name `Past Me`. Custom SMTP also raises Supabase's auth email limit to 30 per hour.
+   - **Authentication → Sign In / Providers → Email → Confirm email: on.**
+   - Replace the **Confirm signup** template with:
    - **Subject:** `{{ .Token }} is your Past Me code`
    - **Body:**
      ```html
@@ -97,7 +99,7 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 
 Use a private window, so nothing cached from local development is used.
 
-1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). With confirmation off, the journal opens right away. (With confirmation and the code template on, type the emailed code instead.)
+1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). An email from **Past Me** brings a 6-digit code; type it and the journal opens.
 2. **Write a journal** and save it.
 3. Open **This week**: the journal appears in the counts and as a theme.
 4. **F12 → Network → Fetch/XHR**, filter `summary`, click ‹ then ›:
@@ -116,12 +118,16 @@ Use a private window, so nothing cached from local development is used.
 | 2026-12-21 | New account on the live site, journals, This week | 2 journals, 2 days, 1 theme quoted from the entry |
 | 2026-12-21 | `GET /summary/week?...&tz=America%2FChicago` from the live site | `200 OK`; the endpoint requires a valid bearer token, so the token was sent and verified |
 | 2026-12-21 | Phone size on the live site | New Journal, Browse past journals and all 4 tabs visible |
+| 2026-12-21 | Sign-up with an emailed code (Gmail SMTP) | Code arrived from Past Me; typing it created the account and opened the journal |
+| 2026-12-21 | Forgot password with an emailed code | Reset code arrived; new password saved; logging in with the new password worked |
 
 **Lesson from the first run:** the backend env var was first entered as `CORS_ORIGIN` (no S). The app ignored it and allowed only localhost, so the browser blocked the live site with a CORS error, which `fetch` reports as a plain network failure. The browser console names the real cause; an `OPTIONS` request with `curl` confirms the fix:
 
 ```powershell
 curl.exe -i -X OPTIONS "https://past-me-backend.onrender.com/summary/week" -H "Origin: https://past-me-virid.vercel.app" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization"
 ```
+
+**Lesson from the SMTP setup:** the first sign-up returned `500`. Supabase's Auth logs (Logs → Auth) showed the real cause, `lookup smtp.<name>.com: no such host`: the **Host** box held a made-up address instead of `smtp.gmail.com`. When sign-up fails with SMTP on, check the Auth logs first.
 
 ## Updating
 
