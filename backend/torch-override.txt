@@ -1,0 +1,3 @@
+# Keep torch (and the CUDA packages PyPI's torch pulls in on Linux) out of the lock.
+# The Dockerfile and CI install the CPU-only torch wheel before requirements.txt.
+torch; sys_platform == "never"

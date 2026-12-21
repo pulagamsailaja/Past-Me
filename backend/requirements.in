@@ -1,0 +1,14 @@
+# Direct dependencies. Edit this file, then regenerate the full lock (requirements.txt):
+#
+#   uv pip compile requirements.in --universal --python-version 3.12 \
+#     --override torch-override.txt -o requirements.txt
+#
+# torch is installed separately (CPU-only build: see the Dockerfile and CI),
+# so it is excluded from the lock by torch-override.txt.
+fastapi==0.168.3
+uvicorn==0.58.0
+python-dotenv==1.2.4
+supabase==2.34.3
+sentence-transformers==6.3.0
+numpy==2.5.3   # used directly by app/summary.py
+tzdata==2026.6 # time zone database for zoneinfo (Windows and slim images have none)
