@@ -3,6 +3,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import "./App.css";
 import ThisWeekPage from "./components/ThisWeekPage";
+import { wakeApi } from "./lib/api";
 import {
   createEmbedding,
   findPastConnections,
@@ -201,6 +202,13 @@ function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  // Wake the API (free hosting sleeps when idle) as soon as someone signs in,
+  // so "This week" is ready by the time they open it.
+  const signedInUserId = session?.user.id;
+  useEffect(() => {
+    if (signedInUserId) wakeApi();
+  }, [signedInUserId]);
+
   useEffect(() => {
   setDraftReady(false);
 
@@ -277,7 +285,14 @@ function App() {
 
     try {
       if (isSignUp) {
-        const { error } = await supabase.auth.signUp({ email, password });
+        // Send the confirmation link back to whichever site the person signed up on
+        // (localhost in development, the live site in production). Supabase only
+        // honours URLs listed under Authentication > URL Configuration > Redirect URLs.
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: window.location.origin },
+        });
         if (error) throw error;
         setAuthMessage("Account created. Check your email if confirmation is enabled.");
       } else {

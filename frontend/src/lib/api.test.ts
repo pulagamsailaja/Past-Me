@@ -47,3 +47,14 @@ describe("fetchWeekSummary", () => {
     await expect(fetchWeekSummary(request)).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+describe("wakeApi", () => {
+  it("pings /health without reading the response, and never throws", async () => {
+    fetchMock.mockRejectedValue(new TypeError("offline"));
+
+    const { wakeApi } = await import("./api");
+    expect(() => wakeApi("https://api.example.com")).not.toThrow();
+
+    expect(fetchMock).toHaveBeenCalledWith("https://api.example.com/health", { mode: "no-cors" });
+  });
+});

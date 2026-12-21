@@ -1,0 +1,84 @@
+# Deploying Past Me
+
+| Part | Host | Plan | Why |
+| --- | --- | --- | --- |
+| Frontend (React + Vite) | **Vercel** | Hobby (free) | Detects Vite, builds on every push, preview URL per pull request, always on |
+| Backend (FastAPI in Docker) | **Render** | Free web service | Builds straight from `backend/Dockerfile`, no credit card, `/health` check, deploys only after CI passes |
+| Database + Auth | **Supabase** | Existing project | Unchanged |
+
+## Why Render, and how the backend fits in 512 MB
+
+Free tiers checked in December 2026:
+
+| Host | Free offer | RAM | Catch |
+| --- | --- | --- | --- |
+| **Render** | Free web service, no card | 512 MB, 0.1 CPU | Sleeps after 15 min idle; about 1 min to wake |
+| Railway | Free plan with monthly usage credit | 0.5 GB per service | Sleeps when idle; credit-metered |
+| Fly.io | New Free plan; meaningful credit needs a card | Per machine, billed from credit | Card for anything beyond a small credit |
+
+All three give about 512 MB. PyTorch with MiniLM loaded needs roughly 400 MB or more, which leaves no headroom on 512 MB. So production runs **without importing PyTorch**:
+
+- The browser already creates and stores an embedding with every journal (`memoryAI.ts`), so `/summary/week` works from stored vectors.
+- `LOAD_MODEL_ON_STARTUP=false` and `EMBED_MISSING_ENTRIES=false` (set in `render.yaml`). An old entry without a stored vector is still counted, just left out of themes.
+- The model is still baked into the image, so a bigger instance or local Docker can turn both back on.
+
+Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` is never imported.
+
+**Cold start:** a sleeping free service wakes in about a minute. The frontend pings `/health` as soon as someone signs in, so the API is usually awake by the time they open **This week**. If it isn't, the page says it's waking up after 4 seconds.
+
+## 1. Backend on Render
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. **New → Blueprint**, pick `pulagamsailaja/Past-Me`. Render reads `render.yaml` and proposes the `past-me-api` web service on the **Free** plan.
+3. Fill in the three secrets Render asks for:
+   - `SUPABASE_URL`: Supabase → Project Settings → API → Project URL
+   - `SUPABASE_ANON_KEY`: the anon/publishable key (never the service role key)
+   - `CORS_ORIGINS`: for now `http://localhost:5173`. The Vercel URL is added in step 3 below.
+4. **Apply.** The first build takes several minutes (CPU PyTorch and the model are baked in).
+5. When it says **Live**, open `https://<your-service>.onrender.com/health`. Expect:
+   ```json
+   {"status":"ok","model_loaded":false,"embeds_missing_entries":false}
+   ```
+
+## 2. Frontend on Vercel
+
+1. Sign in at [vercel.com](https://vercel.com) with GitHub, **Add New → Project**, import `Past-Me`.
+2. **Root Directory:** `frontend`. Vercel detects Vite (build `npm run build`, output `dist`).
+3. **Environment Variables** (Production and Preview):
+   - `VITE_SUPABASE_URL`: same Project URL
+   - `VITE_SUPABASE_ANON_KEY`: same anon key
+   - `VITE_API_URL`: the Render URL, e.g. `https://past-me-api.onrender.com` (no trailing slash)
+4. **Deploy**, then note the production URL, e.g. `https://past-me.vercel.app`.
+
+`VITE_` variables are baked into the JavaScript at build time. After changing one, redeploy.
+
+## 3. Connect them
+
+1. **Render → past-me-api → Environment:** set `CORS_ORIGINS` to the exact Vercel origin plus localhost, comma-separated, no trailing slashes:
+   ```
+   https://past-me.vercel.app,http://localhost:5173
+   ```
+   Save; Render restarts the service.
+2. **Supabase → Authentication → URL Configuration:**
+   - **Site URL:** `https://past-me.vercel.app`
+   - **Redirect URLs:** add `https://past-me.vercel.app/**` and `http://localhost:5173/**`
+
+   Sign-up sends the confirmation link back to the site the person signed up on (`emailRedirectTo`), and Supabase only allows URLs on this list.
+
+## 4. Smoke test the live site
+
+Use a private window, so nothing cached from local development is used.
+
+1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). Confirm the email: the link must open the **Vercel** site, not localhost.
+2. **Write a journal** and save it.
+3. Open **This week**: the journal appears in the counts and as a theme.
+4. **F12 → Network → Fetch/XHR**, filter `summary`, click ‹ then ›:
+   - `week?start=…&tz=…` returns **200**
+   - Request headers include `Authorization: Bearer …`
+   - The Console shows **no CORS errors**
+5. Phone size (Ctrl+Shift+M, iPhone 12 Pro): the **New Journal** button and all 4 tabs are visible and tappable.
+
+## Updating
+
+- Push to `main`: Vercel rebuilds the frontend; Render rebuilds the backend after GitHub Actions pass (`autoDeployTrigger: checksPass`), and only when files under `backend/` changed.
+- Pull requests get a Vercel preview URL. To let a preview call the API, add its origin to `CORS_ORIGINS`.

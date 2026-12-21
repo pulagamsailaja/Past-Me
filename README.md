@@ -238,11 +238,15 @@ It is powered by the `GET /summary/week` API below, with no LLM.
 
 # 🔐 Authentication & Privacy
 
-Past Me uses **Supabase Authentication**.
+Past Me uses **Supabase Authentication**, and a signed-in user can only ever read their own journals. Three independent layers enforce this, and each one is tested:
 
-Each journal is associated with the authenticated user's account.
+| Layer | Test | Result |
+| --- | --- | --- |
+| Database: row-level security on every query | `supabase/tests/rls_memories_test.sql` attacks another user's data 7 ways | 7/7 passed on the live database |
+| API: queries run with the caller's own token, other users' rows dropped | API tests with a database that leaks on purpose | Runs in CI on every push |
+| End to end: two real accounts on the live stack | `tools/isolation-check.ps1` over 26 weeks | **Passed** (Dec 20, 2026): 0 shared entries; missing and forged tokens refused |
 
-Supabase Row Level Security helps ensure users can access only their own journal data.
+Details: [`docs/security.md`](docs/security.md).
 
 ---
 
@@ -328,8 +332,9 @@ Past-Me/
 │   │   └── schemas.py       # Typed response models
 │   ├── tests/               # pytest
 │   ├── Dockerfile
-│   ├── requirements.txt     # pinned runtime dependencies
-│   ├── requirements-dev.txt # test dependencies
+│   ├── requirements.in      # direct dependencies
+│   ├── requirements.txt     # full lock (generated)
+│   ├── requirements-dev.*   # test dependencies (.in and lock)
 │   ├── .env.example         # variable names only
 │   └── .env                 # Local only - not committed
 │
@@ -352,7 +357,11 @@ Past-Me/
 │   └── tests/               # RLS isolation test
 │
 ├── .github/workflows/      # CI: backend and frontend tests on every push and PR
-├── docs/isolation-test.md  # two-account end-to-end isolation test
+├── docs/
+│   ├── deployment.md       # Render + Vercel + Supabase setup, smoke test
+│   ├── security.md         # how journals stay private, and the tests
+│   └── isolation-test.md   # two-account end-to-end isolation test
+├── render.yaml             # Render Blueprint for the backend
 ├── tools/isolation-check.ps1
 ├── docker-compose.yml
 └── README.md
@@ -449,6 +458,8 @@ pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app.main:app --reload
 ```
 
+`requirements.txt` and `requirements-dev.txt` are full locks (every package pinned, for Windows, macOS and Linux) generated from `requirements.in` and `requirements-dev.in` with `uv pip compile`; the command is at the top of each file. PyTorch is installed separately (the Docker image and CI use the CPU-only build), so it is kept out of the lock.
+
 ---
 
 # 5. Tests
@@ -544,6 +555,20 @@ Every sentence in the response is a quote from your own journal. The API never i
 ```
 
 An empty week returns `"entry_count": 0`, `"days_journaled": 0` and `"themes": []`.
+
+---
+
+# ☁️ Deployment
+
+| Part | Host | Notes |
+| --- | --- | --- |
+| Frontend | **Vercel** (free) | Root directory `frontend`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` set in Vercel |
+| Backend | **Render** (free web service) | Built from `backend/Dockerfile` via [`render.yaml`](render.yaml); secrets set in Render, never in the repo; deploys after CI passes |
+| Database and Auth | **Supabase** | Production URL listed under Authentication > URL Configuration |
+
+Render's free tier has 512 MB of RAM, so production runs without loading PyTorch: the browser stores an embedding with every journal, and the API (about 77 MB in this mode) summarizes from those. The free service sleeps after 15 minutes idle and takes about a minute to wake; the app pings the API as soon as someone signs in.
+
+Step-by-step setup and the live smoke test: [`docs/deployment.md`](docs/deployment.md).
 
 ---
 
