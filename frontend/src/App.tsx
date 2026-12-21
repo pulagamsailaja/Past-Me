@@ -3,6 +3,8 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import "./App.css";
 import ThisWeekPage from "./components/ThisWeekPage";
+import VerifyEmailCode from "./components/VerifyEmailCode";
+import ResetPasswordWithCode from "./components/ResetPasswordWithCode";
 import { wakeApi } from "./lib/api";
 import {
   createEmbedding,
@@ -72,6 +74,12 @@ function App() {
   const [password, setPassword] = useState("");
   const [isSignUp, setIsSignUp] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
+  // Set after sign-up (or a login before confirming): the email waiting for its code.
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  // "Forgot password?" flow. A verified reset code signs the person in before they have
+  // chosen a new password, so the sign-in screen stays up until the password is saved.
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   const [memories, setMemories] = useState<Memory[]>([]);
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
@@ -288,22 +296,75 @@ function App() {
         // Send the confirmation link back to whichever site the person signed up on
         // (localhost in development, the live site in production). Supabase only
         // honours URLs listed under Authentication > URL Configuration > Redirect URLs.
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: { emailRedirectTo: window.location.origin },
         });
         if (error) throw error;
-        setAuthMessage("Account created. Check your email if confirmation is enabled.");
+        if (data.user && data.user.identities?.length === 0) {
+          // Supabase answers this way, without an error, when the email is already registered.
+          setAuthMessage("An account with this email already exists. Log in instead.");
+        } else if (!data.session) {
+          // Email confirmation is on: Supabase emailed a code.
+          setPendingEmail(email.trim());
+        }
+        // With confirmation off there is a session already, and the app opens.
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        if (error) {
+          if (/not confirmed/i.test(error.message)) {
+            // Signed up earlier but never entered the code: send a fresh one.
+            const resent = await supabase.auth.resend({ type: "signup", email: email.trim() });
+            if (resent.error) throw resent.error;
+            setPendingEmail(email.trim());
+            return;
+          }
+          throw error;
+        }
       }
     } catch (error) {
       setAuthMessage(error instanceof Error ? error.message : "Something went wrong.");
     } finally {
       setAuthLoading(false);
     }
+  }
+
+  async function verifyEmailCode(address: string, code: string) {
+    const { error } = await supabase.auth.verifyOtp({ email: address, token: code, type: "email" });
+    if (error) return error.message;
+    setPendingEmail(null);
+    setPassword("");
+    return null;
+  }
+
+  async function resendEmailCode(address: string) {
+    const { error } = await supabase.auth.resend({ type: "signup", email: address });
+    return error ? error.message : null;
+  }
+
+  async function sendResetCode(address: string) {
+    const { error } = await supabase.auth.resetPasswordForEmail(address);
+    return error ? error.message : null;
+  }
+
+  async function verifyResetCode(address: string, code: string) {
+    setResettingPassword(true);
+    const { error } = await supabase.auth.verifyOtp({ email: address, token: code, type: "recovery" });
+    if (error) {
+      setResettingPassword(false);
+      return error.message;
+    }
+    return null;
+  }
+
+  async function saveNewPassword(newPassword: string) {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) return error.message;
+    setResettingPassword(false);
+    setResetOpen(false);
+    setPassword("");
+    return null;
   }
 
   async function handleLogout() {
@@ -687,19 +748,54 @@ async function saveNewJournal(e: React.FormEvent) {
     );
   }
 
-  if (!session) {
+  if (!session || resettingPassword) {
     return (
       <main className="app auth-page">
         <section className="auth-container">
           <div className="auth-brand"><span>✦</span> PAST ME</div>
           <p className="auth-kicker">A PRIVATE JOURNAL ACROSS TIME</p>
-          <h1 className="auth-title">{isSignUp ? "Meet your past self." : "Welcome back."}</h1>
+          <h1 className="auth-title">
+            {resetOpen
+              ? "Reset your password."
+              : pendingEmail
+                ? "Check your email."
+                : isSignUp
+                  ? "Meet your past self."
+                  : "Welcome back."}
+          </h1>
           <p className="subtitle">
-            {isSignUp
-              ? "Create a private place for the moments your future self may need."
-              : "Your memories are waiting for you."}
+            {resetOpen
+              ? "Your journals stay exactly as they are."
+              : pendingEmail
+              ? "One more step, and your journal is ready."
+              : isSignUp
+                ? "Create a private place for the moments your future self may need."
+                : "Your memories are waiting for you."}
           </p>
 
+          {resetOpen ? (
+            <ResetPasswordWithCode
+              initialEmail={email}
+              sendCode={sendResetCode}
+              verifyCode={verifyResetCode}
+              setNewPassword={saveNewPassword}
+              onCancel={() => {
+                setResetOpen(false);
+                setAuthMessage("");
+              }}
+            />
+          ) : pendingEmail ? (
+            <VerifyEmailCode
+              email={pendingEmail}
+              verify={verifyEmailCode}
+              resend={resendEmailCode}
+              onUseDifferentEmail={() => {
+                setPendingEmail(null);
+                setAuthMessage("");
+              }}
+            />
+          ) : (
+          <>
           <form className="auth-form" onSubmit={handleAuth}>
             <label>
               Email
@@ -729,6 +825,19 @@ async function saveNewJournal(e: React.FormEvent) {
 
           {authMessage && <p className="auth-message">{authMessage}</p>}
 
+          {!isSignUp && (
+            <button
+              type="button"
+              className="switch-button forgot-button"
+              onClick={() => {
+                setResetOpen(true);
+                setAuthMessage("");
+              }}
+            >
+              Forgot password?
+            </button>
+          )}
+
           <button
             className="switch-button"
             onClick={() => {
@@ -738,6 +847,8 @@ async function saveNewJournal(e: React.FormEvent) {
           >
             {isSignUp ? "Already have an account? Log in" : "New here? Create an account"}
           </button>
+          </>
+          )}
 
           <p className="principle">Past Me reminds. It never decides.</p>
         </section>

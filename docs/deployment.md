@@ -1,5 +1,7 @@
 # Deploying Past Me
 
+**Live:** frontend [past-me-virid.vercel.app](https://past-me-virid.vercel.app), API [past-me-backend.onrender.com/health](https://past-me-backend.onrender.com/health) (deployed 21 Dec 2026).
+
 | Part | Host | Plan | Why |
 | --- | --- | --- | --- |
 | Frontend (React + Vite) | **Vercel** | Hobby (free) | Detects Vite, builds on every push, preview URL per pull request, always on |
@@ -29,7 +31,9 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 ## 1. Backend on Render
 
 1. Sign in at [render.com](https://render.com) with GitHub.
-2. **New → Blueprint**, pick `pulagamsailaja/Past-Me`. Render reads `render.yaml` and proposes the `past-me-api` web service on the **Free** plan.
+2. **New → Blueprint**, pick `pulagamsailaja/Past-Me`. Render reads `render.yaml` and proposes the `past-me-backend` web service on the **Free** plan.
+
+   Creating it with **New → Web Service** instead works too: Language **Docker**, Root Directory `backend`, Dockerfile Path `./Dockerfile`, Health Check Path `/health`, and the five environment variables from `render.yaml`. Key names must match exactly (`CORS_ORIGINS`, with the S).
 3. Fill in the three secrets Render asks for:
    - `SUPABASE_URL`: Supabase → Project Settings → API → Project URL
    - `SUPABASE_ANON_KEY`: the anon/publishable key (never the service role key)
@@ -47,7 +51,7 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 3. **Environment Variables** (Production and Preview):
    - `VITE_SUPABASE_URL`: same Project URL
    - `VITE_SUPABASE_ANON_KEY`: same anon key
-   - `VITE_API_URL`: the Render URL, e.g. `https://past-me-api.onrender.com` (no trailing slash)
+   - `VITE_API_URL`: the Render URL, e.g. `https://past-me-backend.onrender.com` (no trailing slash)
 4. **Deploy**, then note the production URL, e.g. `https://past-me.vercel.app`.
 
 `VITE_` variables are baked into the JavaScript at build time. After changing one, redeploy.
@@ -63,13 +67,37 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
    - **Site URL:** `https://past-me.vercel.app`
    - **Redirect URLs:** add `https://past-me.vercel.app/**` and `http://localhost:5173/**`
 
-   Sign-up sends the confirmation link back to the site the person signed up on (`emailRedirectTo`), and Supabase only allows URLs on this list.
+   These matter only if an email ever contains a link.
+
+3. **Email confirmation (public demo: off).** Supabase → Authentication → Sign In / Providers → Email → **Confirm email: off**. Sign-up then opens the journal immediately, so a recruiter never waits for an email. Privacy does not depend on this: row-level security keeps every account's journals separate.
+
+   **To confirm emails with a code instead** (built and tested, used automatically once confirmation is on): Supabase only allows editing email templates with **custom SMTP**, so first connect an email service under Authentication → Emails → SMTP Settings. Then turn **Confirm email** back on and replace the **Confirm signup** template with:
+   - **Subject:** `{{ .Token }} is your Past Me code`
+   - **Body:**
+     ```html
+     <h2>Welcome to Past Me</h2>
+     <p>Your code is:</p>
+     <p style="font-size:28px;font-weight:700;letter-spacing:6px">{{ .Token }}</p>
+     <p>Type it into the Past Me sign-up page. It expires in an hour.</p>
+     ```
+   After **Create Account**, the app asks for this code and calls `supabase.auth.verifyOtp({ email, token, type: "email" })`. A login before confirming sends a fresh code. A new code can be requested once a minute.
+
+   Replace the **Reset password** template the same way, so **Forgot password?** also uses a code:
+   - **Subject:** `{{ .Token }} is your Past Me reset code`
+   - **Body:**
+     ```html
+     <h2>Reset your Past Me password</h2>
+     <p>Your code is:</p>
+     <p style="font-size:28px;font-weight:700;letter-spacing:6px">{{ .Token }}</p>
+     <p>If you didn't ask for this, you can ignore this email. Your password stays the same.</p>
+     ```
+   The app sends it with `resetPasswordForEmail`, checks it with `verifyOtp({ email, token, type: "recovery" })`, then saves the new password with `updateUser`. The sign-in screen stays open until the new password is saved, even though a verified code already signs the person in.
 
 ## 4. Smoke test the live site
 
 Use a private window, so nothing cached from local development is used.
 
-1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). Confirm the email: the link must open the **Vercel** site, not localhost.
+1. Open the Vercel URL and **sign up** with a new address (a Gmail `+alias` works). With confirmation off, the journal opens right away. (With confirmation and the code template on, type the emailed code instead.)
 2. **Write a journal** and save it.
 3. Open **This week**: the journal appears in the counts and as a theme.
 4. **F12 → Network → Fetch/XHR**, filter `summary`, click ‹ then ›:
@@ -77,6 +105,23 @@ Use a private window, so nothing cached from local development is used.
    - Request headers include `Authorization: Bearer …`
    - The Console shows **no CORS errors**
 5. Phone size (Ctrl+Shift+M, iPhone 12 Pro): the **New Journal** button and all 4 tabs are visible and tappable.
+
+## Smoke test results
+
+| Date | Check | Result |
+| --- | --- | --- |
+| 2026-12-21 | Render build | CPU-only torch reused, model baked in, server listened on Render's `PORT` 10000, `/health` 200 |
+| 2026-12-21 | `/health` | `{"status":"ok","model_loaded":false,"embeds_missing_entries":false}` |
+| 2026-12-21 | CORS preflight from the live origin | `200`, `access-control-allow-origin: https://past-me-virid.vercel.app`, `Authorization` allowed |
+| 2026-12-21 | New account on the live site, journals, This week | 2 journals, 2 days, 1 theme quoted from the entry |
+| 2026-12-21 | `GET /summary/week?...&tz=America%2FChicago` from the live site | `200 OK`; the endpoint requires a valid bearer token, so the token was sent and verified |
+| 2026-12-21 | Phone size on the live site | New Journal, Browse past journals and all 4 tabs visible |
+
+**Lesson from the first run:** the backend env var was first entered as `CORS_ORIGIN` (no S). The app ignored it and allowed only localhost, so the browser blocked the live site with a CORS error, which `fetch` reports as a plain network failure. The browser console names the real cause; an `OPTIONS` request with `curl` confirms the fix:
+
+```powershell
+curl.exe -i -X OPTIONS "https://past-me-backend.onrender.com/summary/week" -H "Origin: https://past-me-virid.vercel.app" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization"
+```
 
 ## Updating
 

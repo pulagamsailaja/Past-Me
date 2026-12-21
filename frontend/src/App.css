@@ -919,3 +919,13 @@ input,textarea{color:inherit}
   .journal-workspace{padding-top:0}
 }
 .week-slow{max-width:420px;margin:4px auto 0;color:#968676;font-size:12px}
+
+/* DAY 5 — email code step */
+.verify-code{display:grid;gap:14px;text-align:left}
+.verify-intro{margin:0;color:#66594c;font-size:14px;line-height:1.6;text-align:center;overflow-wrap:anywhere}
+.verify-input{font-size:22px;letter-spacing:6px;text-align:center}
+.verify-error{background:#f6e3dc;color:#7a4b3a}
+.verify-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 16px}
+.verify-actions .switch-button:disabled{opacity:.55;cursor:default}
+.verify-hint{margin:0;color:#a08f7e;font-size:12px;text-align:center}
+.forgot-button{display:block;margin:6px auto 0}
