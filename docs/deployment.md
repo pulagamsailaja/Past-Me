@@ -1,5 +1,7 @@
 # Deploying Past Me
 
+**Live:** frontend [past-me-virid.vercel.app](https://past-me-virid.vercel.app), API [past-me-backend.onrender.com/health](https://past-me-backend.onrender.com/health) (deployed 21 Dec 2026).
+
 | Part | Host | Plan | Why |
 | --- | --- | --- | --- |
 | Frontend (React + Vite) | **Vercel** | Hobby (free) | Detects Vite, builds on every push, preview URL per pull request, always on |
@@ -29,7 +31,9 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 ## 1. Backend on Render
 
 1. Sign in at [render.com](https://render.com) with GitHub.
-2. **New → Blueprint**, pick `pulagamsailaja/Past-Me`. Render reads `render.yaml` and proposes the `past-me-api` web service on the **Free** plan.
+2. **New → Blueprint**, pick `pulagamsailaja/Past-Me`. Render reads `render.yaml` and proposes the `past-me-backend` web service on the **Free** plan.
+
+   Creating it with **New → Web Service** instead works too: Language **Docker**, Root Directory `backend`, Dockerfile Path `./Dockerfile`, Health Check Path `/health`, and the five environment variables from `render.yaml`. Key names must match exactly (`CORS_ORIGINS`, with the S).
 3. Fill in the three secrets Render asks for:
    - `SUPABASE_URL`: Supabase → Project Settings → API → Project URL
    - `SUPABASE_ANON_KEY`: the anon/publishable key (never the service role key)
@@ -47,7 +51,7 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
 3. **Environment Variables** (Production and Preview):
    - `VITE_SUPABASE_URL`: same Project URL
    - `VITE_SUPABASE_ANON_KEY`: same anon key
-   - `VITE_API_URL`: the Render URL, e.g. `https://past-me-api.onrender.com` (no trailing slash)
+   - `VITE_API_URL`: the Render URL, e.g. `https://past-me-backend.onrender.com` (no trailing slash)
 4. **Deploy**, then note the production URL, e.g. `https://past-me.vercel.app`.
 
 `VITE_` variables are baked into the JavaScript at build time. After changing one, redeploy.
@@ -77,6 +81,23 @@ Use a private window, so nothing cached from local development is used.
    - Request headers include `Authorization: Bearer …`
    - The Console shows **no CORS errors**
 5. Phone size (Ctrl+Shift+M, iPhone 12 Pro): the **New Journal** button and all 4 tabs are visible and tappable.
+
+## Smoke test results
+
+| Date | Check | Result |
+| --- | --- | --- |
+| 2026-12-21 | Render build | CPU-only torch reused, model baked in, server listened on Render's `PORT` 10000, `/health` 200 |
+| 2026-12-21 | `/health` | `{"status":"ok","model_loaded":false,"embeds_missing_entries":false}` |
+| 2026-12-21 | CORS preflight from the live origin | `200`, `access-control-allow-origin: https://past-me-virid.vercel.app`, `Authorization` allowed |
+| 2026-12-21 | New account on the live site, journals, This week | 2 journals, 2 days, 1 theme quoted from the entry |
+| 2026-12-21 | `GET /summary/week?...&tz=America%2FChicago` from the live site | `200 OK`; the endpoint requires a valid bearer token, so the token was sent and verified |
+| 2026-12-21 | Phone size on the live site | New Journal, Browse past journals and all 4 tabs visible |
+
+**Lesson from the first run:** the backend env var was first entered as `CORS_ORIGIN` (no S). The app ignored it and allowed only localhost, so the browser blocked the live site with a CORS error, which `fetch` reports as a plain network failure. The browser console names the real cause; an `OPTIONS` request with `curl` confirms the fix:
+
+```powershell
+curl.exe -i -X OPTIONS "https://past-me-backend.onrender.com/summary/week" -H "Origin: https://past-me-virid.vercel.app" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization"
+```
 
 ## Updating
 

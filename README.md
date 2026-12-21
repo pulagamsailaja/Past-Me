@@ -5,6 +5,10 @@
 
 > **Past Me reminds. It never decides.**
 
+**Live demo: [past-me-virid.vercel.app](https://past-me-virid.vercel.app)** · API health: [past-me-backend.onrender.com/health](https://past-me-backend.onrender.com/health)
+
+The API runs on a free plan that sleeps when nobody has visited for 15 minutes, so the first **This week** load after a quiet spell can take about a minute.
+
 **Past Me** is a reflective journaling application that creates meaningful connections between your present thoughts and your past memories.
 
 Instead of letting old journal entries disappear into a timeline, Past Me uses semantic matching to recognize when something you write today connects with something you wrote before.
@@ -562,8 +566,8 @@ An empty week returns `"entry_count": 0`, `"days_journaled": 0` and `"themes": [
 
 | Part | Host | Notes |
 | --- | --- | --- |
-| Frontend | **Vercel** (free) | Root directory `frontend`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` set in Vercel |
-| Backend | **Render** (free web service) | Built from `backend/Dockerfile` via [`render.yaml`](render.yaml); secrets set in Render, never in the repo; deploys after CI passes |
+| Frontend | **Vercel** (free): [past-me-virid.vercel.app](https://past-me-virid.vercel.app) | Root directory `frontend`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` set in Vercel |
+| Backend | **Render** (free web service): [past-me-backend.onrender.com](https://past-me-backend.onrender.com/health) | Built from `backend/Dockerfile` via [`render.yaml`](render.yaml); secrets set in Render, never in the repo; deploys after CI passes |
 | Database and Auth | **Supabase** | Production URL listed under Authentication > URL Configuration |
 
 Render's free tier has 512 MB of RAM, so production runs without loading PyTorch: the browser stores an embedding with every journal, and the API (about 77 MB in this mode) summarizes from those. The free service sleeps after 15 minutes idle and takes about a minute to wake; the app pings the API as soon as someone signs in.

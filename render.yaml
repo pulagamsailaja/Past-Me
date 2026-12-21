@@ -3,7 +3,7 @@
 services:
   - type: web
     runtime: docker
-    name: past-me-api
+    name: past-me-backend
     plan: free                      # 512 MB RAM, sleeps after 15 min idle, ~1 min to wake
     rootDir: backend
     dockerfilePath: ./Dockerfile
