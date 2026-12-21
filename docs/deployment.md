@@ -82,6 +82,17 @@ Measured: the API in this mode peaks at **about 77 MB** of memory, and `torch` i
      ```
    After **Create Account**, the app asks for this code and calls `supabase.auth.verifyOtp({ email, token, type: "email" })`. A login before confirming sends a fresh code. A new code can be requested once a minute.
 
+   Replace the **Reset password** template the same way, so **Forgot password?** also uses a code:
+   - **Subject:** `{{ .Token }} is your Past Me reset code`
+   - **Body:**
+     ```html
+     <h2>Reset your Past Me password</h2>
+     <p>Your code is:</p>
+     <p style="font-size:28px;font-weight:700;letter-spacing:6px">{{ .Token }}</p>
+     <p>If you didn't ask for this, you can ignore this email. Your password stays the same.</p>
+     ```
+   The app sends it with `resetPasswordForEmail`, checks it with `verifyOtp({ email, token, type: "recovery" })`, then saves the new password with `updateUser`. The sign-in screen stays open until the new password is saved, even though a verified code already signs the person in.
+
 ## 4. Smoke test the live site
 
 Use a private window, so nothing cached from local development is used.

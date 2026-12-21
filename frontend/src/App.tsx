@@ -4,6 +4,7 @@ import { supabase } from "./lib/supabase";
 import "./App.css";
 import ThisWeekPage from "./components/ThisWeekPage";
 import VerifyEmailCode from "./components/VerifyEmailCode";
+import ResetPasswordWithCode from "./components/ResetPasswordWithCode";
 import { wakeApi } from "./lib/api";
 import {
   createEmbedding,
@@ -75,6 +76,10 @@ function App() {
   const [authMessage, setAuthMessage] = useState("");
   // Set after sign-up (or a login before confirming): the email waiting for its code.
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  // "Forgot password?" flow. A verified reset code signs the person in before they have
+  // chosen a new password, so the sign-in screen stays up until the password is saved.
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   const [memories, setMemories] = useState<Memory[]>([]);
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
@@ -336,6 +341,30 @@ function App() {
   async function resendEmailCode(address: string) {
     const { error } = await supabase.auth.resend({ type: "signup", email: address });
     return error ? error.message : null;
+  }
+
+  async function sendResetCode(address: string) {
+    const { error } = await supabase.auth.resetPasswordForEmail(address);
+    return error ? error.message : null;
+  }
+
+  async function verifyResetCode(address: string, code: string) {
+    setResettingPassword(true);
+    const { error } = await supabase.auth.verifyOtp({ email: address, token: code, type: "recovery" });
+    if (error) {
+      setResettingPassword(false);
+      return error.message;
+    }
+    return null;
+  }
+
+  async function saveNewPassword(newPassword: string) {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) return error.message;
+    setResettingPassword(false);
+    setResetOpen(false);
+    setPassword("");
+    return null;
   }
 
   async function handleLogout() {
@@ -719,24 +748,43 @@ async function saveNewJournal(e: React.FormEvent) {
     );
   }
 
-  if (!session) {
+  if (!session || resettingPassword) {
     return (
       <main className="app auth-page">
         <section className="auth-container">
           <div className="auth-brand"><span>✦</span> PAST ME</div>
           <p className="auth-kicker">A PRIVATE JOURNAL ACROSS TIME</p>
           <h1 className="auth-title">
-            {pendingEmail ? "Check your email." : isSignUp ? "Meet your past self." : "Welcome back."}
+            {resetOpen
+              ? "Reset your password."
+              : pendingEmail
+                ? "Check your email."
+                : isSignUp
+                  ? "Meet your past self."
+                  : "Welcome back."}
           </h1>
           <p className="subtitle">
-            {pendingEmail
+            {resetOpen
+              ? "Your journals stay exactly as they are."
+              : pendingEmail
               ? "One more step, and your journal is ready."
               : isSignUp
                 ? "Create a private place for the moments your future self may need."
                 : "Your memories are waiting for you."}
           </p>
 
-          {pendingEmail ? (
+          {resetOpen ? (
+            <ResetPasswordWithCode
+              initialEmail={email}
+              sendCode={sendResetCode}
+              verifyCode={verifyResetCode}
+              setNewPassword={saveNewPassword}
+              onCancel={() => {
+                setResetOpen(false);
+                setAuthMessage("");
+              }}
+            />
+          ) : pendingEmail ? (
             <VerifyEmailCode
               email={pendingEmail}
               verify={verifyEmailCode}
@@ -776,6 +824,19 @@ async function saveNewJournal(e: React.FormEvent) {
           </form>
 
           {authMessage && <p className="auth-message">{authMessage}</p>}
+
+          {!isSignUp && (
+            <button
+              type="button"
+              className="switch-button forgot-button"
+              onClick={() => {
+                setResetOpen(true);
+                setAuthMessage("");
+              }}
+            >
+              Forgot password?
+            </button>
+          )}
 
           <button
             className="switch-button"
