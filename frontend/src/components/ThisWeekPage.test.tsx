@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WeekSummary } from "../lib/api";
@@ -202,5 +202,31 @@ describe("ThisWeekPage", () => {
 
     expect(screen.queryByRole("button", { name: /September 16, 2026/ })).not.toBeInTheDocument();
     expect(screen.getByText("First commit · September 16, 2026")).toBeInTheDocument();
+  });
+});
+
+describe("ThisWeekPage on a sleeping server", () => {
+  it("explains a slow first load after a few seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {})); // never answers
+      renderPage();
+
+      expect(screen.queryByText(/The server is waking up/)).not.toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(screen.getByText(/The server is waking up/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the server is still waking on a 503", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: "starting" }, 503));
+
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The server is still waking up.");
   });
 });

@@ -337,3 +337,48 @@ def test_unknown_time_zone_is_rejected(client, signed_in_as_a, use_store, bad):
 
     assert response.status_code == 422
     assert store.calls == []  # nothing was read
+
+
+# --- Running without the model (small hosts) -------------------------------
+
+
+@pytest.fixture
+def without_model(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("EMBED_MISSING_ENTRIES", "false")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_without_model_entries_missing_vectors_are_counted_not_themed(
+    client, signed_in_as_a, use_store, monkeypatch, without_model
+):
+    def must_not_embed(text):
+        raise AssertionError("the model must not be used when EMBED_MISSING_ENTRIES=false")
+
+    monkeypatch.setattr(main_module, "embed", must_not_embed)
+    use_store(FakeStore([
+        entry("a1", 0, "Has a stored vector.", embedding=vec(0, 1)),
+        entry("a2", 1, "Saved long ago without a vector."),
+    ]))
+
+    body = client.get("/summary/week", params={"start": "2026-12-07"}, headers=AUTH).json()
+
+    assert body["entry_count"] == 2
+    assert body["days_journaled"] == 2
+    assert [t["entry_ids"] for t in body["themes"]] == [["a1"]]
+
+
+def test_without_model_a_week_with_no_vectors_still_counts(client, signed_in_as_a, use_store, without_model):
+    use_store(FakeStore([entry("a1", 0, "No vector here.")]))
+
+    body = client.get("/summary/week", params={"start": "2026-12-07"}, headers=AUTH).json()
+
+    assert body["entry_count"] == 1
+    assert body["themes"] == []
+
+
+def test_health_reports_the_model_mode(client, without_model):
+    assert client.get("/health").json()["embeds_missing_entries"] is False

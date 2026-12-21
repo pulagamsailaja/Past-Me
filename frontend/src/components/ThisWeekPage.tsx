@@ -9,6 +9,8 @@ type LoadState =
   | { status: "ready"; summary: WeekSummary }
   | { status: "error"; error: ApiError };
 
+const SLOW_LOAD_MS = 4000;
+
 // A finished request remembers which week it answered, so "loading" is derived, never set.
 type Settled = { key: string; state: LoadState };
 
@@ -39,6 +41,14 @@ export default function ThisWeekPage({
 
   const requestKey = `${weekStart}|${timeZone}|${reloadKey}`;
   const state: LoadState = settled?.key === requestKey ? settled.state : { status: "loading" };
+
+  // Free hosting sleeps when idle; after a few seconds, say so instead of spinning silently.
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  const isSlow = state.status === "loading" && slowKey === requestKey;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlowKey(requestKey), SLOW_LOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, [requestKey]);
 
   // Keep the latest token getter without refetching every time the parent re-renders.
   const getTokenRef = useRef(getAccessToken);
@@ -107,6 +117,12 @@ export default function ThisWeekPage({
           <div className="week-status" role="status" aria-busy="true">
             <span className="week-spinner" aria-hidden="true" />
             Gathering your week…
+            {isSlow && (
+              <p className="week-slow">
+                The server is waking up. Free hosting sleeps when no one has visited for a while, so the first
+                load can take up to a minute.
+              </p>
+            )}
           </div>
         )}
 
@@ -168,10 +184,13 @@ function WeekError({ error, onRetry, onSignInAgain }: { error: ApiError; onRetry
     );
   }
 
+  const waking = error.kind === "server" && error.status !== undefined && [502, 503, 504].includes(error.status);
   const message =
     error.kind === "network"
       ? "Couldn't reach the Past Me server. Check that the backend is running, then try again."
-      : "Something went wrong while loading this week.";
+      : waking
+        ? "The server is still waking up. Give it a few seconds, then try again."
+        : "Something went wrong while loading this week.";
 
   return (
     <div className="week-status week-error" role="alert">

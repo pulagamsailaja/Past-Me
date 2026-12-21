@@ -41,7 +41,11 @@ app.add_middleware(
 @app.get("/health", tags=["ops"])
 def health() -> dict:
     """Liveness check for Docker and uptime monitors. No auth, no database call."""
-    return {"status": "ok", "model_loaded": is_model_loaded()}
+    return {
+        "status": "ok",
+        "model_loaded": is_model_loaded(),
+        "embeds_missing_entries": get_settings().embed_missing_entries,
+    }
 
 
 @app.get("/me", tags=["auth"])
@@ -89,5 +93,5 @@ def summary_week(
         week_start=week_start,
         entries=entries,
         store=store,
-        embed=embed,
+        embed=embed if get_settings().embed_missing_entries else None,
     )

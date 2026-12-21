@@ -46,6 +46,16 @@ export class ApiError extends Error {
 
 export const API_URL: string = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
+/**
+ * Fire-and-forget ping so a sleeping free-tier server starts waking up early.
+ * `no-cors` because the response is never read; only the request matters.
+ */
+export function wakeApi(baseUrl: string = API_URL): void {
+  fetch(`${baseUrl}/health`, { mode: "no-cors" }).catch(() => {
+    // Offline or blocked: the page will report it when it really needs the API.
+  });
+}
+
 type WeekSummaryRequest = {
   accessToken: string;
   start: string; // YYYY-MM-DD

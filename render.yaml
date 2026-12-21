@@ -1,0 +1,28 @@
+# Render Blueprint for the Past Me API (Dashboard > New > Blueprint > pick this repo).
+# Secrets use `sync: false`: Render asks for their values once, in its dashboard. They are never stored here.
+services:
+  - type: web
+    runtime: docker
+    name: past-me-api
+    plan: free                      # 512 MB RAM, sleeps after 15 min idle, ~1 min to wake
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass   # deploy main only after GitHub Actions pass
+    buildFilter:
+      paths:
+        - backend/**
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false                 # e.g. https://past-me.vercel.app,http://localhost:5173
+      # Fit in 512 MB: never import PyTorch. The browser stores an embedding with every
+      # journal, so the summary works from those; the model stays baked into the image.
+      - key: LOAD_MODEL_ON_STARTUP
+        value: "false"
+      - key: EMBED_MISSING_ENTRIES
+        value: "false"
