@@ -5,3 +5,5 @@
 -c requirements.txt
 pytest==9.2.0
 httpx==0.28.1  # FastAPI's TestClient; supabase 2.34 needs httpx<0.29
+onnx==1.24.0   # builds the tiny model in tests/test_onnx_embedder.py
+sentence-transformers==6.3.0  # reference for tests/test_embedding_parity.py (needs torch: CI installs the CPU wheel)

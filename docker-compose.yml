@@ -9,6 +9,9 @@ services:
     image: past-me-backend:local
     env_file:
       - ./backend/.env
+    environment:
+      # The model lives inside the image; this wins over any local path in backend/.env.
+      EMBEDDING_MODEL_DIR: /opt/models/all-MiniLM-L6-v2
     ports:
       - "8000:8000"
     restart: unless-stopped

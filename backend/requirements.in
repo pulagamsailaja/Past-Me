@@ -3,12 +3,14 @@
 #   uv pip compile requirements.in --universal --python-version 3.12 \
 #     --override torch-override.txt -o requirements.txt
 #
-# torch is installed separately (CPU-only build: see the Dockerfile and CI),
-# so it is excluded from the lock by torch-override.txt.
+# The server embeds with ONNX Runtime, so PyTorch is not a runtime dependency.
+# torch-override.txt keeps it out of the dev lock too (CI installs the CPU wheel).
 fastapi==0.168.3
 uvicorn==0.58.0
 python-dotenv==1.2.4
 supabase==2.34.3
-sentence-transformers==6.3.0
+onnxruntime==1.32.0      # runs the all-MiniLM-L6-v2 ONNX export
+tokenizers==0.23.3       # its tokenizer (kept at the version sentence-transformers accepts, for the dev lock)
+huggingface-hub==2.8.0   # scripts/fetch_model.py downloads the model at build time
 numpy==2.5.3   # used directly by app/summary.py
 tzdata==2026.6 # time zone database for zoneinfo (Windows and slim images have none)

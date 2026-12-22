@@ -20,9 +20,8 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false                 # e.g. https://past-me.vercel.app,http://localhost:5173
-      # Fit in 512 MB: never import PyTorch. The browser stores an embedding with every
-      # journal, so the summary works from those; the model stays baked into the image.
+      # ONNX Runtime model: about 205 MiB with the model loaded (PyTorch needed about 410).
       - key: LOAD_MODEL_ON_STARTUP
-        value: "false"
+        value: "true"
       - key: EMBED_MISSING_ENTRIES
-        value: "false"
+        value: "true"
