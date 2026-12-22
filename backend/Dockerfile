@@ -12,48 +12,42 @@ ARG PYTHON_VERSION=3.12
 FROM python:${PYTHON_VERSION}-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    HF_HOME=/opt/hf
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# CPU-only torch. The default PyPI wheel bundles CUDA and adds gigabytes
-# we never use. Installed first so requirements.txt doesn't pull the CUDA one.
-ARG TORCH_VERSION=2.16.0
-RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch==${TORCH_VERSION}"
-
 # Copy requirements alone first: this layer stays cached until they change.
+# No PyTorch: the model runs on ONNX Runtime.
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-# Download the model now, at build time, so the container starts offline and fast.
-ARG EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')"
+# Download the ONNX model and tokenizer now, at build time, so the container starts offline and fast.
+ARG MODEL_REVISION=main
+COPY scripts/fetch_model.py /tmp/fetch_model.py
+RUN python /tmp/fetch_model.py --dest /opt/models/all-MiniLM-L6-v2 --revision "${MODEL_REVISION}"
 
 # ---------------------------------------------------------------------
 # Stage 2: runtime
 # ---------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS runtime
 
-ARG EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
-    HF_HOME=/opt/hf \
     HF_HUB_OFFLINE=1 \
-    TRANSFORMERS_OFFLINE=1 \
-    EMBEDDING_MODEL=${EMBEDDING_MODEL}
+    EMBEDDING_MODEL_DIR=/opt/models/all-MiniLM-L6-v2
 
 # A fixed, unprivileged user: if the app is ever compromised, it is not root.
 RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home app
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /opt/hf /opt/hf
+COPY --from=builder /opt/models /opt/models
 
 WORKDIR /srv
 COPY app ./app
+COPY scripts ./scripts
 
 USER app
 

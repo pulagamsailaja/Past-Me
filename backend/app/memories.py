@@ -47,6 +47,10 @@ class MemoryStore(Protocol):
         self, user_id: str, embedding: list[float], before: datetime, limit: int
     ) -> list[Match]: ...
 
+    def entries_without_embedding(self, user_id: str, limit: int) -> list[Entry]: ...
+
+    def save_embedding(self, user_id: str, entry_id: str, embedding: list[float]) -> bool: ...
+
 
 def _utc_iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat()
@@ -54,6 +58,10 @@ def _utc_iso(moment: datetime) -> str:
 
 def _parse_timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _vector_literal(embedding: list[float]) -> str:
+    return "[" + ",".join(f"{x:.7f}" for x in embedding) + "]"
 
 
 def _parse_embedding(value) -> list[float] | None:
@@ -99,13 +107,37 @@ class SupabaseMemoryStore:
             for row in result.data or []
         ]
 
+    def entries_without_embedding(self, user_id: str, limit: int) -> list[Entry]:
+        """The caller's journals that have no stored vector yet, oldest first."""
+        result = (
+            self._client.table("memories")
+            .select("id, user_id, title, content, memory_date, embedding")
+            .eq("user_id", user_id)
+            .is_("embedding", "null")
+            .order("memory_date")
+            .limit(limit)
+            .execute()
+        )
+        return [_entry(row) for row in result.data or []]
+
+    def save_embedding(self, user_id: str, entry_id: str, embedding: list[float]) -> bool:
+        """Store one vector. RLS (and the user_id filter) mean only the caller's own row can change."""
+        result = (
+            self._client.table("memories")
+            .update({"embedding": _vector_literal(embedding)})
+            .eq("id", entry_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return bool(result.data)
+
     def most_similar_before(
         self, user_id: str, embedding: list[float], before: datetime, limit: int
     ) -> list[Match]:
         result = self._client.rpc(
             "match_memories",
             {
-                "query_embedding": "[" + ",".join(f"{x:.7f}" for x in embedding) + "]",
+                "query_embedding": _vector_literal(embedding),
                 "match_user_id": user_id,  # the function also requires auth.uid() = this id
                 "before_date": _utc_iso(before),
                 "match_count": limit,
@@ -121,6 +153,17 @@ class SupabaseMemoryStore:
             )
             for row in result.data or []
         ]
+
+
+def _entry(row: dict) -> Entry:
+    return Entry(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        title=row.get("title"),
+        content=row.get("content") or "",
+        memory_date=_parse_timestamp(row["memory_date"]),
+        embedding=_parse_embedding(row.get("embedding")),
+    )
 
 
 def get_memory_store(user: CurrentUser = Depends(get_current_user)) -> MemoryStore:

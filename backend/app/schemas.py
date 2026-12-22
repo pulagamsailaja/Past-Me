@@ -30,6 +30,13 @@ class Theme(BaseModel):
     wrote_before: PastEcho | None = None
 
 
+class BackfillResult(BaseModel):
+    found: int = Field(ge=0, description="Your journals without a stored embedding, up to `limit`")
+    embedded: int = Field(ge=0, description="How many got one in this call")
+    dry_run: bool
+    more_remaining: bool = Field(description="True if there may be more: call again")
+
+
 class WeekSummary(BaseModel):
     start: date
     end: date = Field(description="Last day of the week, inclusive")

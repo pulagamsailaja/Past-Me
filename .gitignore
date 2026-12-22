@@ -22,3 +22,6 @@ Thumbs.db
 # Editor backups
 *.bak
 *.pre-deploy-backup
+
+# ONNX model downloaded by backend/scripts/fetch_model.py
+backend/models/

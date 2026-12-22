@@ -13,9 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import CurrentUser, get_current_user
 from app.config import get_settings
-from app.embeddings import embed, get_model, is_model_loaded
+from app.embeddings import embed, embed_many, get_model, is_model_loaded
 from app.memories import MemoryStore, get_memory_store, week_bounds
-from app.schemas import WeekSummary
+from app.schemas import BackfillResult, WeekSummary
 from app.summary import summarize_week
 
 
@@ -52,6 +52,39 @@ def health() -> dict:
 def me(user: CurrentUser = Depends(get_current_user)) -> dict:
     """Smallest protected route: proves the token was verified and shows whose it is."""
     return {"user_id": user.id}
+
+
+BACKFILL_BATCH = 16
+
+
+@app.post("/embeddings/backfill", tags=["embeddings"], response_model=BackfillResult)
+def backfill_embeddings(
+    limit: int = Query(default=50, ge=1, le=200, description="Most journals to embed in this call"),
+    dry_run: bool = Query(default=False, description="Only count; change nothing"),
+    user: CurrentUser = Depends(get_current_user),
+    store: MemoryStore = Depends(get_memory_store),
+) -> BackfillResult:
+    """Embed the caller's own journals that have no stored vector. Safe to repeat.
+
+    Runs with the caller's token, so RLS limits it to their own rows: no
+    service-role key is needed, and nobody can touch another person's journals.
+    """
+    if not get_settings().embed_missing_entries:
+        raise HTTPException(status_code=503, detail="This server is running without the embedding model.")
+
+    rows = store.entries_without_embedding(user.id, limit)
+    entries = [e for e in rows if e.user_id == user.id and e.content.strip()]
+
+    embedded = 0
+    if not dry_run:
+        for i in range(0, len(entries), BACKFILL_BATCH):
+            batch = entries[i : i + BACKFILL_BATCH]
+            for entry, vector in zip(batch, embed_many([e.content for e in batch])):
+                embedded += store.save_embedding(user.id, entry.id, vector)
+
+    return BackfillResult(
+        found=len(entries), embedded=embedded, dry_run=dry_run, more_remaining=len(rows) == limit
+    )
 
 
 def resolve_timezone(name: str) -> ZoneInfo:

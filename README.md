@@ -432,7 +432,7 @@ From the project root:
 docker compose up --build
 ```
 
-The first build downloads CPU-only PyTorch and the MiniLM model into the image, so it takes a few minutes. Later starts are fast and need no network for the model.
+The first build downloads the MiniLM ONNX model into the image (no PyTorch), so it takes a minute or two. so it takes a few minutes. Later starts are fast and need no network for the model.
 
 Check it:
 
@@ -462,7 +462,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app.main:app --reload
 ```
 
-`requirements.txt` and `requirements-dev.txt` are full locks (every package pinned, for Windows, macOS and Linux) generated from `requirements.in` and `requirements-dev.in` with `uv pip compile`; the command is at the top of each file. PyTorch is installed separately (the Docker image and CI use the CPU-only build), so it is kept out of the lock.
+`requirements.txt` and `requirements-dev.txt` are full locks (every package pinned, for Windows, macOS and Linux) generated from `requirements.in` and `requirements-dev.in` with `uv pip compile`; the command is at the top of each file.The server runs the model with ONNX Runtime, so PyTorch is not a server dependency; it is only needed for one test (CI installs the CPU-only build).
 
 ---
 
@@ -570,7 +570,7 @@ An empty week returns `"entry_count": 0`, `"days_journaled": 0` and `"themes": [
 | Backend | **Render** (free web service): [past-me-backend.onrender.com](https://past-me-backend.onrender.com/health) | Built from `backend/Dockerfile` via [`render.yaml`](render.yaml); secrets set in Render, never in the repo; deploys after CI passes |
 | Database and Auth | **Supabase** | Production URL listed under Authentication > URL Configuration |
 
-Render's free tier has 512 MB of RAM, so production runs without loading PyTorch: the browser stores an embedding with every journal, and the API (about 77 MB in this mode) summarizes from those. The free service sleeps after 15 minutes idle and takes about a minute to wake; the app pings the API as soon as someone signs in.
+Render's free tier has 512 MB of RAM. The embedding model runs on ONNX Runtime instead of PyTorch: about 205 MiB with the model loaded (PyTorch needed about 410), a 2.3 s cold start instead of 12.8 s, and a 700 MB image instead of 2.37 GB. Numbers in [`docs/deployment.md`](docs/deployment.md). The free service sleeps after 15 minutes idle; the app pings the API as soon as someone signs in.
 
 Step-by-step setup and the live smoke test: [`docs/deployment.md`](docs/deployment.md).
 

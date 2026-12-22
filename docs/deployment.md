@@ -18,7 +18,23 @@ Free tiers checked in December 2026:
 | Railway | Free plan with monthly usage credit | 0.5 GB per service | Sleeps when idle; credit-metered |
 | Fly.io | New Free plan; meaningful credit needs a card | Per machine, billed from credit | Card for anything beyond a small credit |
 
-All three give about 512 MB. PyTorch with MiniLM loaded needs roughly 400 MB or more, which leaves no headroom on 512 MB. So production runs **without importing PyTorch**:
+All three give about 512 MB. PyTorch with MiniLM loaded needed about 410 MB, which left no room for the API, so on Day 5 production ran with the model switched off and summarized only from the embeddings the browser stores with each journal.
+
+**Day 6: the model runs on ONNX Runtime instead of PyTorch.** The server uses the official ONNX export of all-MiniLM-L6-v2 (fp32) with `onnxruntime` and `tokenizers`: same tokenization (256 tokens), mean pooling over real tokens, normalization. PyTorch is no longer in the image. Measured on 22 Dec 2026 under a 512 MB Docker limit:
+
+| | PyTorch (before) | ONNX Runtime (after) |
+| --- | --- | --- |
+| Docker image (disk / download) | 2.37 GB / 559 MB | 700 MB / 209 MB |
+| API cold start until `/health` | 12.8 s | 2.3 s |
+| API memory with the model loaded | 407.9 MiB | 204.8 MiB |
+| Model load | 9.74 s | 0.75 s |
+| Peak while embedding 16 long journals | 412 MB | 310.6 MB |
+| 16 long journals | 1.46 s (all cores) | 2.76 s (1 thread, 173 ms each) |
+| Matches SentenceTransformers | reference | cosine 1.00000 |
+
+ONNX Runtime is pinned to one thread because Render's free plan has 0.1 CPU. The 8-bit quantized export was tested and rejected: on short text ("ok") its cosine similarity fell to 0.962.
+
+With the model this small, production embeds on the server again (`LOAD_MODEL_ON_STARTUP=true`, `EMBED_MISSING_ENTRIES=true`): journals without a stored vector are embedded for themes, and `POST /embeddings/backfill` saves vectors for a signed-in user's own old journals.
 
 - The browser already creates and stores an embedding with every journal (`memoryAI.ts`), so `/summary/week` works from stored vectors.
 - `LOAD_MODEL_ON_STARTUP=false` and `EMBED_MISSING_ENTRIES=false` (set in `render.yaml`). An old entry without a stored vector is still counted, just left out of themes.
